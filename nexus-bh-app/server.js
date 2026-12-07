@@ -14,7 +14,7 @@ app.use(cookieParser());
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const COOKIE = 'nxbh';
-const TYPES = ['document', 'meeting', 'task', 'alert', 'comparison', 'insight', 'question', 'contact', 'event', 'note', 'setting'];
+const TYPES = ['document', 'meeting', 'task', 'alert', 'comparison', 'insight', 'question', 'contact', 'event', 'note', 'setting', 'ask'];
 
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');

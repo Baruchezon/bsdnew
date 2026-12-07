@@ -1,7 +1,7 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 07.12.2026 | 13:10';
-const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול' };
+const VERSION = 'גרסה: 07.12.2026 | 19:30';
+const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
@@ -51,7 +51,7 @@ async function boot() {
 /* ---------- router ---------- */
 const ROUTES = {
   home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
-  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers,
+  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, ask: vAsk, calendar: vCalendar,
 };
 function route() {
   const [r, id] = (location.hash.slice(1) || 'home').split('/');
@@ -84,8 +84,8 @@ function sortDate(arr) { return arr.sort((a, b) => (parseDate(D(b).date) || 0) -
 function docRow(i) {
   const d = D(i);
   return `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(d.date)}</div><div class="body">
-  <b>${esc(d.title)} ${intBadge(i)}</b><div class="muted">${esc(d.summary ? d.summary.split('\n')[0].slice(0, 190) : '')}${d.summary && d.summary.length > 190 ? '…' : ''}</div>
-  <div style="margin-top:5px"><span class="tag">${esc(d.category)}</span>${d.direction ? `<span class="tag ${d.direction === 'התקבל' ? 'orange' : d.direction === 'נשלח' ? 'green' : 'gray'}">${esc(d.direction)}</span>` : ''}${d.from ? `<span class="tag gray">${esc(d.from)}</span>` : ''}${i.comments ? `<span class="tag">💬 ${i.comments}</span>` : ''}</div></div></div>`;
+  <b>${esc(d.title)} ${intBadge(i)}</b>${d.author ? `<div style="font-size:.85rem">✍ ${esc(d.author)}${d.recipients ? ' ← אל: ' + esc(d.recipients) : ''}</div>` : ''}<div class="muted">${esc(d.purpose || (d.summary ? d.summary.split('\n')[0].slice(0, 190) : ''))}</div>
+  <div style="margin-top:5px">${d.doc_type ? `<span class="tag gray">${esc(d.doc_type)}</span>` : ''}<span class="tag">${esc(d.category)}</span>${(d.topics || []).slice(0, 3).map((t) => `<span class="tag green">${esc(t)}</span>`).join('')}${d.direction ? `<span class="tag ${d.direction === 'התקבל' ? 'orange' : d.direction === 'נשלח' ? 'green' : 'gray'}">${esc(d.direction)}</span>` : ''}${d.from ? `<span class="tag gray">${esc(d.from)}</span>` : ''}${i.comments ? `<span class="tag">💬 ${i.comments}</span>` : ''}</div></div></div>`;
 }
 
 /* ---------- views ---------- */
@@ -95,7 +95,8 @@ function vHome() {
   const tasks = byType('task').filter((t) => D(t).status !== 'הושלם');
   const kp = (byKey('set-kpis') && D(byKey('set-kpis')).kpis) || [];
   const recentDocs = sortDate(byType('document').slice()).slice(0, 6);
-  let h = `<h1>שלום ${esc(S.me.name.split(' ')[0])} 👋</h1><p class="muted">כל מה שקורה בפרויקט הביוצ'אר והטריגנרציה, במקום אחד.</p>`;
+  let h = `<h1>שלום ${esc(S.me.name.split(' ')[0])} 👋</h1><p class="muted">כל מה שקורה בפרויקט הביוצ'אר והטריגנרציה, במקום אחד.</p>
+  <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: למשל ‏מה צבי כהן רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>`;
   if (up) {
     const d = D(up), n = daysTo(d.date);
     h += `<div class="hero" style="margin-bottom:16px"><div><div class="count">${n === 0 ? 'היום' : n}</div><div>${n === 0 ? '' : 'ימים'}</div></div>
@@ -118,17 +119,24 @@ function vAlerts() {
 
 function vLibrary() {
   const docs = byType('document');
-  const cats = {};
-  docs.forEach((d) => { const c = D(d).category || 'אחר'; cats[c] = (cats[c] || 0) + 1; });
+  const cnt = (f) => { const m = {}; docs.forEach((d) => [].concat(f(D(d)) || []).forEach((v) => { if (v) m[v] = (m[v] || 0) + 1; })); return m; };
+  const cats = cnt((d) => d.category), topics = cnt((d) => d.topics), orgs = cnt((d) => d.org), types = cnt((d) => d.doc_type);
   const order = (byKey('set-cats') && D(byKey('set-cats')).order) || Object.keys(cats);
   const q = S.libQ.trim();
-  let f = docs.filter((d) => (S.libCat === 'הכול' || D(d).category === S.libCat) && (S.libDir === 'הכול' || D(d).direction === S.libDir));
-  if (q) f = f.filter((d) => JSON.stringify(D(d)).includes(q));
-  sortDate(f);
-  return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים ומיילים, מקוטלגים לפי סוג. כל מסמך מוצג באותו פורמט: בקצרה, מספרים, מה זה אומר לנו ומה עושים.</p>
-  <input class="search" placeholder="חיפוש חופשי: מילה, שם, מספר..." value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
+  let f = docs.filter((d) => { const x = D(d); return (S.libCat === 'הכול' || x.category === S.libCat) && (S.libDir === 'הכול' || x.direction === S.libDir)
+    && (S.libTopic === 'הכול' || (x.topics || []).includes(S.libTopic)) && (S.libOrg === 'הכול' || x.org === S.libOrg) && (S.libType === 'הכול' || x.doc_type === S.libType); });
+  if (q) { const terms = qTerms(q); f = f.filter((d) => terms.every((t) => norm(JSON.stringify(D(d))).includes(t))); }
+  if (S.libSort === 'date') sortDate(f); else f.sort((a, b) => String(D(a).title).localeCompare(String(D(b).title), 'he'));
+  const sel = (key, label, m) => `<select onchange="S.${key}=this.value;route()"><option value="הכול">${label}: הכול</option>${Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<option ${S[key] === k ? 'selected' : ''} value="${esc(k)}">${esc(k)} (${n})</option>`).join('')}</select>`;
+  const anyF = S.libCat !== 'הכול' || S.libDir !== 'הכול' || S.libTopic !== 'הכול' || S.libOrg !== 'הכול' || S.libType !== 'הכול' || q;
+  return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים ומיילים, מקוטלגים לפי סוג, נושא, מי כתב, למי ולמה. לחיצה על מסמך פותחת אותו בפורמט קבוע.</p>
+  <div class="flex"><input class="search" placeholder="חיפוש חופשי: מילה, שם, מספר..." value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
+  ${anyF ? `<button class="btn ghost sm" onclick="S.libCat=S.libDir=S.libTopic=S.libOrg=S.libType='הכול';S.libQ='';route()">ניקוי סינון</button>` : ''}</div>
   <div class="chips">${['הכול', ...order.filter((c) => cats[c])].map((c) => `<button class="chip ${S.libCat === c ? 'on' : ''}" onclick="S.libCat='${esc(c)}';route()">${esc(c)}<b>${c === 'הכול' ? docs.length : cats[c]}</b></button>`).join('')}</div>
-  <div class="chips" style="margin-top:-6px">${['הכול', 'נשלח', 'התקבל', 'פנימי'].map((c) => `<button class="chip ${S.libDir === c ? 'on' : ''}" onclick="S.libDir='${c}';route()">${c === 'הכול' ? 'כל הכיוונים' : c === 'נשלח' ? 'שלחנו' : c === 'התקבל' ? 'קיבלנו' : 'פנימי'}</button>`).join('')}</div>
+  <div class="selrow">${sel('libTopic', 'נושא', topics)}${sel('libOrg', 'מי הכין', orgs)}${sel('libType', 'סוג מסמך', types)}
+  <select onchange="S.libDir=this.value;route()">${[['הכול', 'כיוון: הכול'], ['נשלח', 'שלחנו'], ['התקבל', 'קיבלנו'], ['פנימי', 'פנימי']].map(([v, l]) => `<option value="${v}" ${S.libDir === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+  <select onchange="S.libSort=this.value;route()"><option value="date" ${S.libSort === 'date' ? 'selected' : ''}>מיון: לפי תאריך</option><option value="abc" ${S.libSort === 'abc' ? 'selected' : ''}>מיון: לפי שם</option></select></div>
+  <p class="muted">${f.length} תוצאות</p>
   ${f.map(docRow).join('') || '<div class="empty">לא נמצאו מסמכים</div>'}`;
 }
 
@@ -142,6 +150,9 @@ function vDoc(id) {
   ${d.from ? `<span class="tag gray">מאת: ${esc(d.from)}</span>` : ''}${d.to ? `<span class="tag gray">אל: ${esc(d.to)}</span>` : ''}</div>
   <div class="flex">${d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">פתיחת המקור ↗</a>` : ''}${d.mail ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל של ברוך ↗</a>` : ''}
   ${isAdmin() ? `<button class="btn ghost sm" onclick="editItem(${i.id})">עריכה</button>` : ''}</div></div>
+  <div class="catalog"><div><span>סוג מסמך</span><b>${esc(d.doc_type || '—')}</b></div><div><span>מי כתב</span><b>${esc(d.author || d.from || '—')}</b></div><div><span>גוף</span><b>${esc(d.org || '—')}</b></div>
+  <div><span>אל מי</span><b>${esc(d.recipients || d.to || '—')}</b></div><div><span>תאריך</span><b>${fmtD(d.date)}</b></div><div><span>נושאים</span><b>${esc((d.topics || []).join(' · ') || '—')}</b></div>
+  <div style="grid-column:1/-1"><span>מה הייתה הכוונה / המטרה</span><b>${esc(d.purpose || '—')}</b></div></div>
   ${d.summary ? `<div class="sec"><h3>בקצרה</h3><div class="prose">${nl(d.summary)}</div></div>` : ''}
   ${d.numbers && d.numbers.length ? `<div class="sec"><h3>מספרים מרכזיים</h3><div class="tbl"><table>${d.numbers.map((n) => `<tr><td>${esc(n[0])}</td><td><b>${esc(n[1])}</b></td>${n[2] ? `<td class="muted">${esc(n[2])}</td>` : '<td></td>'}</tr>`).join('')}</table></div></div>` : ''}
   ${d.meaning ? `<div class="sec"><h3>מה זה אומר לנו</h3><div class="box blue prose">${nl(d.meaning)}</div></div>` : ''}
@@ -202,6 +213,7 @@ function vMeeting(id) {
     <div class="grid g2">${p.offer ? `<div class="box green"><h4>מה מציעים / על מה מתעקשים</h4>${list(p.offer)}</div>` : ''}${p.redlines ? `<div class="box red"><h4>קווים אדומים – לא מוותרים</h4>${list(p.redlines)}</div>` : ''}
     ${p.dont_say ? `<div class="box gold"><h4>מה לא אומרים ולא עושים</h4>${list(p.dont_say)}</div>` : ''}${p.questions ? `<div class="box blue"><h4>שאלות שחייבים לשאול</h4>${list(p.questions)}</div>` : ''}
     ${p.our_cards ? `<div class="box green"><h4>הקלפים שלנו</h4>${list(p.our_cards)}</div>` : ''}${p.their_cards ? `<div class="box gold"><h4>הקלפים שלהם</h4>${list(p.their_cards)}</div>` : ''}</div>
+    ${p.chances ? `<div class="box gold"><h4>📊 הערכת סיכויים: ${esc(p.chances.score)}</h4>${nl(p.chances.text)}</div>` : ''}
     ${p.bring ? `<div class="box blue"><h4>מה להביא לפגישה</h4>${list(p.bring)}</div>` : ''}${p.after ? `<div class="box gold"><h4>מיד אחרי הפגישה</h4>${list(p.after)}</div>` : ''}</div>`;
   }
   if (d.decisions && d.decisions.length) h += `<div class="sec"><h3>החלטות</h3>${list(d.decisions)}</div>`;
@@ -287,6 +299,96 @@ function linkBox(r) {
 }
 async function newLink(id) { if (!confirm('ליצור לינק חדש? הלינק הקודם של המשתמש יפסיק לעבוד.')) return; const r = await api(`/api/admin/users/${id}/link`, { method: 'POST' }); $('#lk' + id).innerHTML = linkBox(r); }
 async function newUser() { const n = $('#newUser').value.trim(); if (!n) return; const r = await api('/api/admin/users', { method: 'POST', body: { name: n } }); $('#newUserOut').innerHTML = linkBox(r); vUsers.after(); }
+
+/* ---------- Ask NEXUS ---------- */
+const STOP = new Set('מה מי איך למה מתי איפה כמה האם יש אין של את על עם זה זו הוא היא הם הן אני אנחנו לנו לי לך אם או גם כל לא כן איזה איזו אילו היה היו יהיה עד אצל בין רק עוד כבר מול לפי תן תגיד אפשר צריך צריכים כדאי'.split(' '));
+function norm(t) { return String(t || '').toLowerCase().replace(/[֑-ׇ"'׳״`]/g, '').replace(/[^א-תa-z0-9.%$₪€]+/g, ' '); }
+function stem(w) { let x = w; if (x.length > 4 && /^(וה|שה|וב|ול|ומ|מה|בה|לה|כש)/.test(x)) x = x.slice(2); else if (x.length > 3 && /^[והבלמשכ]/.test(x)) x = x.slice(1); if (x.length > 4 && /(ים|ות)$/.test(x)) x = x.slice(0, -2); return x; }
+function qTerms(q) { return [...new Set(norm(q).split(' ').filter((w) => w && !STOP.has(w) && w.length > 1).map(stem))]; }
+function itemText(i) {
+  const d = D(i);
+  const parts = [d.title, d.summary, d.meaning, d.purpose, d.author, d.recipients, d.org, d.from, d.body, d.action, d.context, d.text, d.name, d.role, d.notes, d.conclusion, d.subtitle,
+    (d.topics || []).join(' '), (d.numbers || []).map((n) => n.join(' ')).join('. '), (d.flags || []).join('. '), (d.actions || []).join('. '), (d.decisions || []).join('. '), (d.open || []).join('. '),
+    d.rows ? d.rows.map((r) => (r.cells || r).join(' – ')).join('. ') : '', d.prep ? Object.values(d.prep).map((v) => Array.isArray(v) ? v.join('. ') : typeof v === 'object' ? v.text : v).join('. ') : ''];
+  return parts.filter(Boolean).join('. ');
+}
+const TYPE_HE = { document: 'מסמך', meeting: 'פגישה', comparison: 'השוואה', insight: 'המלצה', alert: 'התראה', task: 'משימה', question: 'שאלה פתוחה', contact: 'איש קשר', event: 'אירוע' };
+function askSearch(q) {
+  const terms = qTerms(q); if (!terms.length) return [];
+  const res = [];
+  S.items.filter((i) => TYPE_HE[i.type]).forEach((i) => {
+    const txt = itemText(i), nt = norm(txt), title = norm(D(i).title || D(i).name || '');
+    let score = 0, hit = 0;
+    terms.forEach((t) => { const c = nt.split(t).length - 1; if (c) { hit++; score += Math.min(c, 6) + (title.includes(t) ? 6 : 0); } });
+    if (!hit) return;
+    score *= hit / terms.length; score *= (hit === terms.length ? 1.6 : 1);
+    if (i.type === 'document' && D(i).date) score += Math.max(0, 2 - (Date.now() - parseDate(D(i).date)) / 864e5 / 45);
+    const sents = txt.split(/(?<=[.!?\n])\s+|\n/).filter((x) => x.length > 12);
+    const best = sents.map((x) => ({ x, n: terms.filter((t) => norm(x).includes(t)).length })).filter((o) => o.n).sort((a, b) => b.n - a.n).slice(0, 2).map((o) => o.x);
+    res.push({ i, score, best });
+  });
+  return res.sort((a, b) => b.score - a.score).slice(0, 10);
+}
+function aHref(i) { return ({ alert: '#alerts', task: '#tasks', question: '#tasks', contact: '#contacts', event: '#timeline', insight: '#advice' }[i.type]) || hrefOf(i); }
+function hl(text, terms) { let h = esc(text); terms.forEach((t) => { if (t.length > 1) h = h.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'g'), '<mark>$1</mark>'); }); return h; }
+function vAsk() {
+  const q = S.askQ || '';
+  const asks = byType('ask').slice().sort((a, b) => b.id - a.id);
+  const sugg = ['מה צבי כהן רוצה ומה הקו האדום שלנו?', 'כמה עולה הציוד של Haiqi ומה התנאים?', 'מה סוכם בזום ב-6.12?', 'מה דמי הקליטה ומה נקודת האיזון?', 'מה צריך להכין לפגישה ב-13.12?', 'מה המצב עם המענקים והטבות המס?', 'צבי מול זכריה – מה עדיף?', 'מי כתב את מכתב ההמלצה ממשרד החקלאות?'];
+  return `<h1>שאל את NEXUS</h1><p class="muted">שאלו כל שאלה על הפרויקט. המערכת מחפשת מיד בכל המסמכים, הפגישות, ההשוואות וההמלצות ומציגה את התשובות מהחומר עצמו. לשאלה שדורשת ניתוח, לוחצים "שליחה לניתוח מלא" – Claude עונה עליה בתוך כשעתיים (בין 8:00 ל-22:00), והתשובה מופיעה כאן.</p>
+  <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;route()"><input name="q" value="${esc(q)}" placeholder="למשל: מה ההבדל בין ההצעה של צבי למכתב שלנו?" autofocus><button class="btn gold">חיפוש תשובה</button></form>
+  <div class="chips">${sugg.map((x) => `<button class="chip" onclick="S.askQ=this.textContent;route()">${esc(x)}</button>`).join('')}</div>
+  <div id="askOut"></div>
+  <div class="card" style="margin-top:18px"><h3>שאלות לניתוח מלא ותשובות</h3>${asks.map((a) => { const d = D(a); return `<div class="ans"><h4>❓ ${esc(d.question)} <span class="tag ${d.status === 'נענה' ? 'green' : 'orange'}">${esc(d.status || 'ממתין')}</span></h4><div class="muted">${esc(d.asked_by || a.created_by || '')} · ${new Date(a.created_at).toLocaleString('he-IL')}</div>${d.answer ? `<div class="prose" style="margin-top:8px">${nl(d.answer)}</div>${(d.refs || []).map((k) => refLink(k)).join(' ')}` : '<div class="muted" style="margin-top:6px">התשובה תופיע כאן אחרי הניתוח.</div>'}</div>`; }).join('') || '<div class="empty">עוד לא נשלחו שאלות לניתוח</div>'}</div>`;
+}
+vAsk.after = () => {
+  const q = S.askQ || '', el = $('#askOut'); if (!el || !q.trim()) return;
+  const terms = qTerms(q), r = askSearch(q);
+  const top = r.slice(0, 4).flatMap((o) => o.best.map((b) => ({ b, it: o.i }))).slice(0, 6);
+  el.innerHTML = (r.length ? `<div class="ans"><h4>💡 מה מצאתי בחומר</h4><ul>${top.map((o) => `<li>${hl(o.b, terms)} <a href="${aHref(o.it)}" class="muted">(${esc(TYPE_HE[o.it.type])}: ${esc(D(o.it).title || D(o.it).name || '')})</a></li>`).join('')}</ul></div>
+    <h3 style="margin-top:14px">המקורות הרלוונטיים</h3>${r.map((o) => `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='${aHref(o.i).slice(1)}'"><div class="date">${esc(TYPE_HE[o.i.type])}</div><div class="body"><b>${esc(D(o.i).title || D(o.i).name || '')} ${intBadge(o.i)}</b><div class="muted">${o.best.map((b) => hl(b, terms)).join(' … ')}</div></div></div>`).join('')}`
+    : '<div class="empty">לא מצאתי בחומר תשובה ישירה. אפשר לשלוח את השאלה לניתוח מלא.</div>')
+    + `<div class="flex" style="margin-top:10px"><button class="btn" onclick="sendAsk()">שליחה לניתוח מלא ע"י Claude</button><span class="muted">יענה בתוך כשעתיים, על בסיס כל החומר + המיילים והדרייב.</span></div>`;
+};
+async function sendAsk() { const q = (S.askQ || '').trim(); if (!q) return; await api('/api/items', { method: 'POST', body: { type: 'ask', data: { title: q, question: q, status: 'ממתין', asked_by: S.me.name } } }); await load(); route(); toast('השאלה נשלחה לניתוח ✓'); }
+
+/* ---------- calendar ---------- */
+function calEvents() {
+  const ev = [];
+  byType('meeting').forEach((m) => { const d = D(m); if (d.date) ev.push({ date: d.date, kind: 'meeting', title: (d.time ? d.time.split(/[–-]/)[0] + ' ' : '') + d.title, href: '#meeting/' + m.id, item: m }); });
+  byType('task').forEach((t) => { const d = D(t); if (d.due && d.status !== 'הושלם') ev.push({ date: d.due, kind: 'task', title: '✓ ' + d.title, href: '#tasks', item: t }); });
+  byType('alert').forEach((a) => { const d = D(a); if (d.due && d.status !== 'טופל') ev.push({ date: d.due, kind: 'alert', title: '⚠ ' + d.title, href: '#alerts', item: a }); });
+  return ev;
+}
+function gcalLink(m) {
+  const d = D(m); const [hh, mm] = ((d.time || '10:00').match(/\d{1,2}:\d{2}/) || ['10:00'])[0].split(':').map(Number);
+  const pad = (n) => String(n).padStart(2, '0'); const ymd = d.date.replace(/-/g, '');
+  const end = hh + 1 + (mm ? 0 : 0);
+  const prep = location.origin + '/#meeting/' + m.id;
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(d.title) + '&dates=' + ymd + 'T' + pad(hh) + pad(mm) + '00/' + ymd + 'T' + pad(end) + pad(mm) + '00&ctz=Asia/Jerusalem&location=' + encodeURIComponent(d.place || '') + '&details=' + encodeURIComponent((d.summary || '') + '\n\nדף הכנה: ' + prep);
+}
+function icsFor(id) {
+  const m = get(id), d = D(m); const [hh, mm] = ((d.time || '10:00').match(/\d{1,2}:\d{2}/) || ['10:00'])[0].split(':').map(Number);
+  const pad = (n) => String(n).padStart(2, '0'); const ymd = d.date.replace(/-/g, '');
+  const txt = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//NEXUS BH//HE', 'BEGIN:VEVENT', 'UID:nexus-bh-' + m.id + '@nexus-bh-app', 'DTSTART;TZID=Asia/Jerusalem:' + ymd + 'T' + pad(hh) + pad(mm) + '00', 'DTEND;TZID=Asia/Jerusalem:' + ymd + 'T' + pad(hh + 1) + pad(mm) + '00',
+    'SUMMARY:' + d.title, 'LOCATION:' + (d.place || ''), 'DESCRIPTION:' + (d.summary || '').replace(/\n/g, '\\n') + '\\n' + location.origin + '/#meeting/' + m.id, 'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:תזכורת', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/calendar' })); a.download = 'פגישה ' + d.date + '.ics'; a.click();
+}
+function vCalendar() {
+  const now = new Date(); if (!S.calM) S.calM = [now.getFullYear(), now.getMonth()];
+  const [y, mo] = S.calM; const first = new Date(y, mo, 1); const start = new Date(first); start.setDate(1 - first.getDay());
+  const ev = calEvents(); const key = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  let cells = '';
+  for (let k = 0; k < 42; k++) { const dt = new Date(start); dt.setDate(start.getDate() + k); const kk = key(dt); const es = ev.filter((e) => e.date.slice(0, 10) === kk);
+    cells += `<div class="d ${dt.getMonth() !== mo ? 'o' : ''} ${kk === key(now) ? 't' : ''}"><b>${dt.getDate()}</b>${es.map((e) => `<a class="e ${e.kind}" href="${e.href}" title="${esc(e.title)}">${esc(e.title)}</a>`).join('')}</div>`; }
+  const up = ev.filter((e) => (daysTo(e.date) ?? -1) >= 0).sort((a, b) => parseDate(a.date) - parseDate(b.date));
+  const mName = first.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+  return `<h1>יומן הפרויקט</h1><p class="muted">כל הפגישות, מועדי המשימות וההתראות במקום אחד. לכל פגישה יש דף הכנה, ואפשר להוסיף אותה ליומן גוגל או לכל יומן אחר בלחיצה. הסנכרון היומי מוסיף לכאן פגישות חדשות מהמיילים ומהיומן של ברוך.</p>
+  <div class="flex"><button class="btn ghost sm" onclick="S.calM=[${mo === 0 ? y - 1 : y},${(mo + 11) % 12}];route()">→ חודש קודם</button><h2 style="margin:0">${mName}</h2><button class="btn ghost sm" onclick="S.calM=[${mo === 11 ? y + 1 : y},${(mo + 1) % 12}];route()">חודש הבא ←</button>
+  <span class="sp"></span><span class="tag">פגישה</span><span class="tag orange">משימה</span><span class="tag red">התראה</span></div>
+  <div class="cal" style="margin-top:10px">${['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'].map((x) => `<div class="h">${x}</div>`).join('')}${cells}</div>
+  <div class="card" style="margin-top:16px"><h3>מה בהמשך</h3>${up.map((e) => `<div class="row"><div class="date">${fmtD(e.date)}</div><div class="body"><a href="${e.href}"><b>${esc(e.title)}</b></a>${e.kind === 'meeting' ? `<div class="flex" style="margin-top:4px"><a class="btn sm" target="_blank" rel="noopener" href="${gcalLink(e.item)}">הוספה ליומן גוגל</a><button class="btn sm ghost" onclick="icsFor(${e.item.id})">הורדה ליומן אחר (‎.ics)</button><a class="btn sm ghost" href="#meeting/${e.item.id}">דף הכנה</a></div>` : ''}</div></div>`).join('') || '<div class="empty">אין אירועים קרובים</div>'}</div>`;
+}
 
 /* ---------- what-if calculator (business plan 16.10.2026 base case) ---------- */
 const PRESETS = {
