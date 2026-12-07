@@ -335,7 +335,7 @@ function vAsk() {
   const q = S.askQ || '';
   const asks = byType('ask').slice().sort((a, b) => b.id - a.id);
   const sugg = ['מה צבי כהן רוצה ומה הקו האדום שלנו?', 'כמה עולה הציוד של Haiqi ומה התנאים?', 'מה סוכם בזום ב-6.12?', 'מה דמי הקליטה ומה נקודת האיזון?', 'מה צריך להכין לפגישה ב-13.12?', 'מה המצב עם המענקים והטבות המס?', 'צבי מול זכריה – מה עדיף?', 'מי כתב את מכתב ההמלצה ממשרד החקלאות?'];
-  return `<h1>שאל את NEXUS</h1><p class="muted">שאלו כל שאלה על הפרויקט. המערכת מחפשת מיד בכל המסמכים, הפגישות, ההשוואות וההמלצות ומציגה את התשובות מהחומר עצמו. לשאלה שדורשת ניתוח, לוחצים "שליחה לניתוח מלא" – Claude עונה עליה בתוך כשעתיים (בין 8:00 ל-22:00), והתשובה מופיעה כאן.</p>
+  return `<h1>שאל את NEXUS</h1><p class="muted">שאלו כל שאלה על הפרויקט. המערכת מחפשת מיד בכל המסמכים, הפגישות, ההשוואות וההמלצות ומציגה את התשובות מהחומר עצמו. לשאלה שדורשת ניתוח, לוחצים "שליחה לניתוח מלא" – השאלה נשמרת בתור, והתשובה המלאה מופיעה כאן.</p>
   <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;route()"><input name="q" value="${esc(q)}" placeholder="למשל: מה ההבדל בין ההצעה של צבי למכתב שלנו?" autofocus><button class="btn gold">חיפוש תשובה</button></form>
   <div class="chips">${sugg.map((x) => `<button class="chip" onclick="S.askQ=this.textContent;route()">${esc(x)}</button>`).join('')}</div>
   <div id="askOut"></div>
@@ -348,7 +348,7 @@ vAsk.after = () => {
   el.innerHTML = (r.length ? `<div class="ans"><h4>💡 מה מצאתי בחומר</h4><ul>${top.map((o) => `<li>${hl(o.b, terms)} <a href="${aHref(o.it)}" class="muted">(${esc(TYPE_HE[o.it.type])}: ${esc(D(o.it).title || D(o.it).name || '')})</a></li>`).join('')}</ul></div>
     <h3 style="margin-top:14px">המקורות הרלוונטיים</h3>${r.map((o) => `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='${aHref(o.i).slice(1)}'"><div class="date">${esc(TYPE_HE[o.i.type])}</div><div class="body"><b>${esc(D(o.i).title || D(o.i).name || '')} ${intBadge(o.i)}</b><div class="muted">${o.best.map((b) => hl(b, terms)).join(' … ')}</div></div></div>`).join('')}`
     : '<div class="empty">לא מצאתי בחומר תשובה ישירה. אפשר לשלוח את השאלה לניתוח מלא.</div>')
-    + `<div class="flex" style="margin-top:10px"><button class="btn" onclick="sendAsk()">שליחה לניתוח מלא ע"י Claude</button><span class="muted">יענה בתוך כשעתיים, על בסיס כל החומר + המיילים והדרייב.</span></div>`;
+    + `<div class="flex" style="margin-top:10px"><button class="btn" onclick="sendAsk()">שליחה לניתוח מלא ע"י Claude</button><span class="muted">התשובה תתבסס על כל החומר במערכת, המיילים והדרייב.</span></div>`;
 };
 async function sendAsk() { const q = (S.askQ || '').trim(); if (!q) return; await api('/api/items', { method: 'POST', body: { type: 'ask', data: { title: q, question: q, status: 'ממתין', asked_by: S.me.name } } }); await load(); route(); toast('השאלה נשלחה לניתוח ✓'); }
 
