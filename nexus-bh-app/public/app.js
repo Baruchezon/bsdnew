@@ -1,0 +1,385 @@
+/* NEXUS BH - client */
+'use strict';
+const VERSION = 'גרסה: 07.12.2026 | 13:10';
+const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול' };
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nl = (s) => esc(s).replace(/\n/g, '<br>');
+const isAdmin = () => S.me && S.me.role === 'admin';
+const byType = (t) => S.items.filter((i) => i.type === t);
+const get = (id) => S.items.find((i) => i.id === +id);
+const byKey = (k) => S.items.find((i) => i.ext_key === k);
+const D = (i) => i.data || {};
+const parseDate = (s) => { if (!s) return null; const d = new Date(s); return isNaN(d) ? null : d; };
+const fmtD = (s) => { const d = parseDate(s); return d ? d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : (s || ''); };
+const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const daysTo = (s) => { const d = parseDate(s); if (!d) return null; const x = new Date(d); x.setHours(0, 0, 0, 0); return Math.round((x - today()) / 864e5); };
+const ils = (n) => (n < 0 ? '−' : '') + '₪' + Math.round(Math.abs(n)).toLocaleString('en-US');
+const mil = (n) => (n < 0 ? '−' : '') + (Math.abs(n) / 1e6).toFixed(2) + ' מ\' ₪';
+const intBadge = (i) => (i.visibility === 'internal' ? '<span class="badge-int">פנימי · רק ברוך</span>' : '');
+const list = (arr) => (arr && arr.length ? '<ul>' + arr.map((x) => '<li>' + nl(x) + '</li>').join('') + '</ul>' : '');
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opt, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (r.status === 401) { showLogin(); throw new Error('auth'); }
+  if (!r.ok) throw new Error('api ' + r.status);
+  return r.json();
+}
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
+function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
+
+async function load() {
+  S.items = await api('/api/items');
+  try { S.act = await api('/api/activity'); } catch (e) { S.act = []; }
+}
+
+async function boot() {
+  try { S.me = await api('/api/me'); } catch (e) { return; }
+  $('#app').classList.remove('hidden');
+  $('#who').textContent = S.me.name + (isAdmin() ? ' · מנהל' : '');
+  $('#ver').textContent = VERSION;
+  $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
+  $('#addBtn').onclick = () => openAdd();
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+  await load();
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+/* ---------- router ---------- */
+const ROUTES = {
+  home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
+  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide,
+};
+function route() {
+  const [r, id] = (location.hash.slice(1) || 'home').split('/');
+  const fn = ROUTES[r] || vHome;
+  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.r === r || (r === 'doc' && a.dataset.r === 'library') || (r === 'meeting' && a.dataset.r === 'meetings') || (r === 'cmp' && a.dataset.r === 'compare')));
+  $('#side').classList.remove('open');
+  const ac = activeAlerts().filter((a) => D(a).level === 'red').length;
+  $('#alertCount').textContent = ac ? ac : '';
+  $('#view').innerHTML = fn(id) || '';
+  window.scrollTo(0, 0);
+  if (fn.after) fn.after(id);
+}
+
+/* ---------- helpers ---------- */
+function hrefOf(it) { return '#' + ({ meeting: 'meeting', comparison: 'cmp', document: 'doc' }[it.type] || 'doc') + '/' + it.id; }
+function refLink(k) { const it = k && byKey(k); return it ? ` <a href="${hrefOf(it)}" onclick="event.stopPropagation()">פתיחה ←</a>` : ''; }
+function activeAlerts() { return byType('alert').filter((a) => D(a).status !== 'טופל').sort((a, b) => lvl(D(a).level) - lvl(D(b).level)); }
+const lvl = (l) => ({ red: 0, orange: 1, blue: 2 }[l] ?? 3);
+function alertHtml(a) {
+  const d = D(a);
+  return `<div class="alert ${esc(d.level)} ${d.status === 'טופל' ? 'done' : ''}"><span class="dot"></span><div class="sp"><b>${esc(d.title)} ${intBadge(a)}</b>
+  <div>${nl(d.body)}</div>${d.action ? `<div class="muted" style="margin-top:4px">מה עושים: ${nl(d.action)}</div>` : ''}
+  ${d.due ? `<span class="tag ${daysTo(d.due) < 0 ? 'red' : 'gray'}">${daysTo(d.due) < 0 ? 'עבר' : 'עד'} ${fmtD(d.due)}</span>` : ''}${refLink(d.ref)}</div>
+  <button class="btn sm ghost" onclick="toggleAlert(${a.id})">${d.status === 'טופל' ? 'החזר' : 'טופל ✓'}</button></div>`;
+}
+async function toggleAlert(id) { const a = get(id); const st = D(a).status === 'טופל' ? 'פתוח' : 'טופל'; await save(id, { status: st }); toast(st === 'טופל' ? 'סומן כטופל' : 'הוחזר'); }
+async function save(id, data, extra = {}) { const r = await api('/api/items/' + id, { method: 'PUT', body: { data, ...extra } }); const i = S.items.findIndex((x) => x.id === id); if (i >= 0) S.items[i] = { ...S.items[i], ...r }; route(); }
+function upcomingMeetings() { return byType('meeting').filter((m) => (daysTo(D(m).date) ?? -1) >= 0).sort((a, b) => parseDate(D(a).date) - parseDate(D(b).date)); }
+function sortDate(arr) { return arr.sort((a, b) => (parseDate(D(b).date) || 0) - (parseDate(D(a).date) || 0)); }
+function docRow(i) {
+  const d = D(i);
+  return `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(d.date)}</div><div class="body">
+  <b>${esc(d.title)} ${intBadge(i)}</b><div class="muted">${esc(d.summary ? d.summary.split('\n')[0].slice(0, 190) : '')}${d.summary && d.summary.length > 190 ? '…' : ''}</div>
+  <div style="margin-top:5px"><span class="tag">${esc(d.category)}</span>${d.direction ? `<span class="tag ${d.direction === 'התקבל' ? 'orange' : d.direction === 'נשלח' ? 'green' : 'gray'}">${esc(d.direction)}</span>` : ''}${d.from ? `<span class="tag gray">${esc(d.from)}</span>` : ''}${i.comments ? `<span class="tag">💬 ${i.comments}</span>` : ''}</div></div></div>`;
+}
+
+/* ---------- views ---------- */
+function vHome() {
+  const up = upcomingMeetings()[0];
+  const al = activeAlerts();
+  const tasks = byType('task').filter((t) => D(t).status !== 'הושלם');
+  const kp = (byKey('set-kpis') && D(byKey('set-kpis')).kpis) || [];
+  const recentDocs = sortDate(byType('document').slice()).slice(0, 6);
+  let h = `<h1>שלום ${esc(S.me.name.split(' ')[0])} 👋</h1><p class="muted">כל מה שקורה בפרויקט הביוצ'אר והטריגנרציה, במקום אחד.</p>`;
+  if (up) {
+    const d = D(up), n = daysTo(d.date);
+    h += `<div class="hero" style="margin-bottom:16px"><div><div class="count">${n === 0 ? 'היום' : n}</div><div>${n === 0 ? '' : 'ימים'}</div></div>
+    <div class="sp"><h2>הפגישה הבאה: ${esc(d.title)}</h2><div class="meta">${fmtD(d.date)} · ${esc(d.time || '')} · ${esc(d.place || '')}</div>
+    <div class="meta">${esc((d.prep && d.prep.goal) || '')}</div></div><a class="btn gold" href="#meeting/${up.id}">לדף ההכנה ←</a></div>`;
+  }
+  h += `<div class="grid g4">${kp.map((k) => `<div class="card kpi"><span>${esc(k.label)}</span><b>${esc(k.value)}</b><span>${esc(k.note || '')}</span></div>`).join('')}</div>`;
+  h += `<div class="grid g2" style="margin-top:16px"><div class="card"><h3>⚠ התראות פתוחות <span class="sp"></span><a href="#alerts" class="muted" style="font-size:.85rem">הכול ←</a></h3>
+  ${al.slice(0, 5).map(alertHtml).join('') || '<div class="empty">אין התראות פתוחות</div>'}</div>
+  <div class="card"><h3>✓ משימות פתוחות <span class="sp"></span><a href="#tasks" class="muted" style="font-size:.85rem">הכול ←</a></h3>${tasks.slice(0, 8).map(taskHtml).join('') || '<div class="empty">אין משימות פתוחות</div>'}</div></div>`;
+  h += `<div class="grid g2" style="margin-top:16px"><div class="card"><h3>▤ מסמכים אחרונים</h3><div class="list">${recentDocs.map((i) => `<div class="row" style="cursor:pointer" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(D(i).date)}</div><div class="body"><b>${esc(D(i).title)} ${intBadge(i)}</b><span class="tag">${esc(D(i).category)}</span></div></div>`).join('')}</div></div>
+  <div class="card"><h3>↻ פעילות אחרונה במערכת</h3><div class="list">${S.act.slice(0, 10).map((a) => `<div class="row"><div class="date">${new Date(a.at).toLocaleDateString('he-IL')}</div><div class="body"><b>${esc(a.who)}</b>${esc(a.what)}</div></div>`).join('') || '<div class="empty">עוד אין פעילות</div>'}</div></div></div>`;
+  return h;
+}
+
+function vAlerts() {
+  const all = byType('alert').slice().sort((a, b) => (D(a).status === 'טופל') - (D(b).status === 'טופל') || lvl(D(a).level) - lvl(D(b).level));
+  return `<h1>התראות</h1><p class="muted">אדום = דחוף או סיכון כספי · כתום = חשוב לטפל לפני הפגישה הבאה · כחול = לידיעה ולבדיקה</p>${all.map(alertHtml).join('') || '<div class="empty">אין התראות</div>'}`;
+}
+
+function vLibrary() {
+  const docs = byType('document');
+  const cats = {};
+  docs.forEach((d) => { const c = D(d).category || 'אחר'; cats[c] = (cats[c] || 0) + 1; });
+  const order = (byKey('set-cats') && D(byKey('set-cats')).order) || Object.keys(cats);
+  const q = S.libQ.trim();
+  let f = docs.filter((d) => (S.libCat === 'הכול' || D(d).category === S.libCat) && (S.libDir === 'הכול' || D(d).direction === S.libDir));
+  if (q) f = f.filter((d) => JSON.stringify(D(d)).includes(q));
+  sortDate(f);
+  return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים ומיילים, מקוטלגים לפי סוג. כל מסמך מוצג באותו פורמט: בקצרה, מספרים, מה זה אומר לנו ומה עושים.</p>
+  <input class="search" placeholder="חיפוש חופשי: מילה, שם, מספר..." value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
+  <div class="chips">${['הכול', ...order.filter((c) => cats[c])].map((c) => `<button class="chip ${S.libCat === c ? 'on' : ''}" onclick="S.libCat='${esc(c)}';route()">${esc(c)}<b>${c === 'הכול' ? docs.length : cats[c]}</b></button>`).join('')}</div>
+  <div class="chips" style="margin-top:-6px">${['הכול', 'נשלח', 'התקבל', 'פנימי'].map((c) => `<button class="chip ${S.libDir === c ? 'on' : ''}" onclick="S.libDir='${c}';route()">${c === 'הכול' ? 'כל הכיוונים' : c === 'נשלח' ? 'שלחנו' : c === 'התקבל' ? 'קיבלנו' : 'פנימי'}</button>`).join('')}</div>
+  ${f.map(docRow).join('') || '<div class="empty">לא נמצאו מסמכים</div>'}`;
+}
+
+function vDoc(id) {
+  const i = get(id); if (!i) return '<div class="empty">המסמך לא נמצא</div>';
+  const d = D(i);
+  const rel = (d.related || []).map((k) => byKey(k)).filter(Boolean);
+  return `<a href="#library" class="muted">→ חזרה לספרייה</a>
+  <div class="card" style="margin-top:8px"><div class="doc-head"><div><h1>${esc(d.title)} ${intBadge(i)}</h1>
+  <span class="tag">${esc(d.category)}</span>${d.direction ? `<span class="tag gray">${esc(d.direction)}</span>` : ''}<span class="tag gray">${fmtD(d.date)}</span>
+  ${d.from ? `<span class="tag gray">מאת: ${esc(d.from)}</span>` : ''}${d.to ? `<span class="tag gray">אל: ${esc(d.to)}</span>` : ''}</div>
+  <div class="flex">${d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">פתיחת המקור ↗</a>` : ''}${d.mail ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל של ברוך ↗</a>` : ''}
+  ${isAdmin() ? `<button class="btn ghost sm" onclick="editItem(${i.id})">עריכה</button>` : ''}</div></div>
+  ${d.summary ? `<div class="sec"><h3>בקצרה</h3><div class="prose">${nl(d.summary)}</div></div>` : ''}
+  ${d.numbers && d.numbers.length ? `<div class="sec"><h3>מספרים מרכזיים</h3><div class="tbl"><table>${d.numbers.map((n) => `<tr><td>${esc(n[0])}</td><td><b>${esc(n[1])}</b></td>${n[2] ? `<td class="muted">${esc(n[2])}</td>` : '<td></td>'}</tr>`).join('')}</table></div></div>` : ''}
+  ${d.meaning ? `<div class="sec"><h3>מה זה אומר לנו</h3><div class="box blue prose">${nl(d.meaning)}</div></div>` : ''}
+  ${d.flags && d.flags.length ? `<div class="sec"><h3>שימו לב</h3><div class="box red">${list(d.flags)}</div></div>` : ''}
+  ${d.actions && d.actions.length ? `<div class="sec"><h3>מה עושים עם זה</h3>${list(d.actions)}</div>` : ''}
+  ${rel.length ? `<div class="sec"><h3>קשור ל</h3>${rel.map((r) => `<a class="tag" href="${hrefOf(r)}">${esc(D(r).title)}</a>`).join(' ')}</div>` : ''}
+  ${d.folder ? `<p class="muted" style="margin-top:14px">מיקום בדרייב: ${esc(d.folder)}</p>` : ''}
+  ${commentsBox(i)}</div>`;
+}
+vDoc.after = (id) => loadComments(id);
+
+function commentsBox(i) {
+  return `<div class="comments"><h3>💬 הערות ודיון</h3><div id="cmts">טוען…</div>
+  <textarea id="cmtIn" placeholder="הוסיפו הערה, שאלה או עדכון – כולם יראו"></textarea><button class="btn" style="margin-top:6px" onclick="addComment(${i.id})">הוספת הערה</button></div>`;
+}
+async function loadComments(id) {
+  const el = $('#cmts'); if (!el) return;
+  const c = await api(`/api/items/${id}/comments`);
+  el.innerHTML = c.map((x) => `<div class="cmt"><small>${esc(x.author)} · ${new Date(x.created_at).toLocaleString('he-IL')}</small><div>${nl(x.body)}</div></div>`).join('') || '<div class="muted">עוד אין הערות</div>';
+}
+async function addComment(id) { const v = $('#cmtIn').value.trim(); if (!v) return; await api(`/api/items/${id}/comments`, { method: 'POST', body: { body: v } }); $('#cmtIn').value = ''; const it = get(id); if (it) it.comments = (it.comments || 0) + 1; loadComments(id); toast('ההערה נשמרה'); }
+
+function vZvi() {
+  const pos = byKey('cmp-positions');
+  const evs = byType('event').filter((e) => D(e).side === 'zvi').sort((a, b) => parseDate(D(a).date) - parseDate(D(b).date));
+  const docs = sortDate(byType('document').filter((d) => D(d).category === 'צבי כהן'));
+  const ins = byType('insight').filter((x) => D(x).area === 'צבי כהן');
+  const q = byType('question').filter((x) => D(x).area === 'צבי כהן' && D(x).status !== 'נסגר');
+  const zc = byKey('set-zvi-profile');
+  return `<h1>חדר המו"מ · צבי כהן אקולוגיה</h1>
+  ${zc ? `<div class="card"><h3>מי מולנו</h3><div class="prose">${nl(D(zc).text)}</div></div>` : ''}
+  ${pos ? `<div class="card" style="margin-top:14px"><h3>איפה כל צד עומד – סעיף אחר סעיף</h3>${cmpTable(pos)}<p class="muted">${nl(D(pos).conclusion || '')}</p></div>` : ''}
+  <div class="grid g2" style="margin-top:14px"><div class="card"><h3>מה שלחנו ומה קיבלנו – לפי הסדר</h3><div class="tl">${evs.map((e) => `<div class="ev zvi ${(daysTo(D(e).date) ?? -1) >= 0 ? 'up' : ''}"><b>${fmtD(D(e).date)} · ${esc(D(e).title)}</b><div class="muted">${nl(D(e).body || '')}</div>${refLink(D(e).ref)}</div>`).join('')}</div></div>
+  <div class="card"><h3>שאלות פתוחות מולם</h3>${q.map((x) => `<div class="task"><span>❓</span><div><div class="t">${esc(D(x).title)}</div><div class="muted">${nl(D(x).context || '')}</div></div></div>`).join('') || '<div class="empty">אין</div>'}
+  <h3 style="margin-top:14px">איך להתנהל מולם</h3>${ins.map((x) => `<div class="box ${D(x).kind === 'redline' ? 'red' : D(x).kind === 'dont' ? 'gold' : 'green'}"><h4>${esc(D(x).title)} ${intBadge(x)}</h4>${nl(D(x).body)}</div>`).join('')}</div></div>
+  <div class="card" style="margin-top:14px"><h3>כל המסמכים מול צבי כהן</h3>${docs.map(docRow).join('')}</div>`;
+}
+
+function vMeetings() {
+  const ms = byType('meeting').slice().sort((a, b) => parseDate(D(b).date) - parseDate(D(a).date));
+  const up = ms.filter((m) => (daysTo(D(m).date) ?? -1) >= 0).reverse();
+  const past = ms.filter((m) => (daysTo(D(m).date) ?? -1) < 0);
+  const card = (m) => { const d = D(m), n = daysTo(d.date); return `<div class="card click" style="margin-bottom:10px" onclick="location.hash='meeting/${m.id}'"><div class="flex"><b>${esc(d.title)} ${intBadge(m)}</b><span class="sp"></span>${n >= 0 ? `<span class="tag red">${n === 0 ? 'היום' : 'בעוד ' + n + ' ימים'}</span>` : ''}<span class="tag gray">${fmtD(d.date)} ${esc(d.time || '')}</span><span class="tag">${esc(d.kind || '')}</span></div><div class="muted">${esc(d.place || '')} · ${esc((d.participants || []).join(', '))}</div>${d.summary ? `<div style="margin-top:6px">${esc(d.summary.slice(0, 230))}${d.summary.length > 230 ? '…' : ''}</div>` : ''}</div>`; };
+  return `<div class="flex"><h1>פגישות</h1><span class="sp"></span><button class="btn" onclick="openAdd('meeting')">＋ פגישה חדשה</button></div>
+  <h2>פגישות קרובות</h2>${up.map(card).join('') || '<div class="empty">אין פגישות מתוכננות</div>'}<h2 style="margin-top:20px">פגישות שהתקיימו</h2>${past.map(card).join('')}`;
+}
+
+function vMeeting(id) {
+  const m = get(id); if (!m) return '<div class="empty">לא נמצא</div>';
+  const d = D(m), p = d.prep || {}, n = daysTo(d.date);
+  let h = `<a href="#meetings" class="muted">→ חזרה לפגישות</a><div class="card" style="margin-top:8px"><div class="doc-head"><div><h1>${esc(d.title)} ${intBadge(m)}</h1>
+  <span class="tag gray">${fmtD(d.date)} ${esc(d.time || '')}</span><span class="tag">${esc(d.kind || '')}</span><span class="tag gray">${esc(d.place || '')}</span>${n >= 0 ? `<span class="tag red">${n === 0 ? 'היום' : 'בעוד ' + n + ' ימים'}</span>` : ''}
+  <div class="muted">משתתפים: ${esc((d.participants || []).join(', '))}</div></div>${isAdmin() ? `<button class="btn ghost sm" onclick="editItem(${m.id})">עריכה</button>` : ''}</div>`;
+  if (d.summary) h += `<div class="sec"><h3>${n >= 0 ? 'רקע' : 'מה היה בפגישה'}</h3><div class="prose">${nl(d.summary)}</div></div>`;
+  if (p.goal) {
+    h += `<div class="sec"><h3>🎯 דף הכנה לפגישה</h3><div class="box blue"><h4>המטרה</h4>${nl(p.goal)}</div>
+    ${p.open_with ? `<div class="box gold"><h4>איך פותחים</h4>${nl(p.open_with)}</div>` : ''}
+    <div class="grid g2">${p.offer ? `<div class="box green"><h4>מה מציעים / על מה מתעקשים</h4>${list(p.offer)}</div>` : ''}${p.redlines ? `<div class="box red"><h4>קווים אדומים – לא מוותרים</h4>${list(p.redlines)}</div>` : ''}
+    ${p.dont_say ? `<div class="box gold"><h4>מה לא אומרים ולא עושים</h4>${list(p.dont_say)}</div>` : ''}${p.questions ? `<div class="box blue"><h4>שאלות שחייבים לשאול</h4>${list(p.questions)}</div>` : ''}
+    ${p.our_cards ? `<div class="box green"><h4>הקלפים שלנו</h4>${list(p.our_cards)}</div>` : ''}${p.their_cards ? `<div class="box gold"><h4>הקלפים שלהם</h4>${list(p.their_cards)}</div>` : ''}</div>
+    ${p.bring ? `<div class="box blue"><h4>מה להביא לפגישה</h4>${list(p.bring)}</div>` : ''}${p.after ? `<div class="box gold"><h4>מיד אחרי הפגישה</h4>${list(p.after)}</div>` : ''}</div>`;
+  }
+  if (d.decisions && d.decisions.length) h += `<div class="sec"><h3>החלטות</h3>${list(d.decisions)}</div>`;
+  if (d.tasks && d.tasks.length) h += `<div class="sec"><h3>משימות שיצאו מהפגישה</h3>${list(d.tasks)}</div>`;
+  if (d.open && d.open.length) h += `<div class="sec"><h3>נשאר פתוח</h3>${list(d.open)}</div>`;
+  if (d.ref && byKey(d.ref)) h += `<p><a href="${hrefOf(byKey(d.ref))}">לסיכום המלא בספרייה ←</a></p>`;
+  return h + commentsBox(m) + '</div>';
+}
+vMeeting.after = (id) => loadComments(id);
+
+function taskHtml(t) {
+  const d = D(t), n = daysTo(d.due), done = d.status === 'הושלם';
+  return `<div class="task ${done ? 'done' : ''}"><input type="checkbox" ${done ? 'checked' : ''} onchange="toggleTask(${t.id})"><div class="sp"><div class="t">${esc(d.title)} ${intBadge(t)}</div>
+  <div class="muted">${d.owner ? '👤 ' + esc(d.owner) : ''}${d.due ? ` · <span class="${!done && n < 0 ? 'neg' : ''}">${n < 0 && !done ? 'באיחור · ' : ''}עד ${fmtD(d.due)}</span>` : d.when ? ' · ' + esc(d.when) : ''}${d.source ? ' · מקור: ' + esc(d.source) : ''}</div>${d.note ? `<div class="muted">${nl(d.note)}</div>` : ''}</div>
+  <span class="tag ${done ? 'green' : d.status === 'בטיפול' ? 'orange' : 'gray'}">${esc(d.status || 'פתוח')}</span></div>`;
+}
+async function toggleTask(id) { const t = get(id); await save(id, { status: D(t).status === 'הושלם' ? 'פתוח' : 'הושלם' }); toast('עודכן'); }
+
+function vTasks() {
+  const ts = byType('task').slice().sort((a, b) => (D(a).status === 'הושלם') - (D(b).status === 'הושלם') || (parseDate(D(a).due) || 9e15) - (parseDate(D(b).due) || 9e15));
+  const owners = [...new Set(ts.map((t) => D(t).owner).filter(Boolean))];
+  const qs = byType('question');
+  return `<div class="flex"><h1>משימות ושאלות פתוחות</h1><span class="sp"></span><button class="btn" onclick="openAdd('task')">＋ משימה</button><button class="btn ghost" onclick="openAdd('question')">＋ שאלה פתוחה</button></div>
+  <div class="grid g2"><div class="card"><h3>משימות</h3>${owners.map((o) => `<h4 style="margin:12px 0 2px;color:var(--navy)">${esc(o)}</h4>${ts.filter((t) => D(t).owner === o).map(taskHtml).join('')}`).join('')}</div>
+  <div class="card"><h3>שאלות פתוחות שצריך לסגור</h3>${qs.map((x) => `<div class="task ${D(x).status === 'נסגר' ? 'done' : ''}"><input type="checkbox" ${D(x).status === 'נסגר' ? 'checked' : ''} onchange="toggleQ(${x.id})"><div><div class="t">${esc(D(x).title)} ${intBadge(x)}</div><div class="muted">${esc(D(x).area || '')}${D(x).context ? ' · ' + nl(D(x).context) : ''}</div></div></div>`).join('')}</div></div>`;
+}
+async function toggleQ(id) { const t = get(id); await save(id, { status: D(t).status === 'נסגר' ? 'פתוח' : 'נסגר' }); }
+
+function cmpTable(c) {
+  const d = D(c);
+  return `<div class="tbl"><table><tr>${d.cols.map((x) => `<th>${esc(x)}</th>`).join('')}</tr>${d.rows.map((r) => `<tr class="${r._hl ? 'hl' : ''}">${(r.cells || r).map((x, j) => `<td${j && /^[−\-\d$₪€.,% ]+/.test(String(x)) ? ' class="num"' : ''}>${nl(x)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function vCompare() {
+  const cs = byType('comparison');
+  return `<h1>השוואות</h1><p class="muted">השוואה אחד לאחד בין הצעות, מסמכים ומספרים. שורה צהובה = פער שדורש החלטה או בירור.</p>
+  ${cs.map((c) => `<div class="card click" style="margin-bottom:10px" onclick="location.hash='cmp/${c.id}'"><b>${esc(D(c).title)} ${intBadge(c)}</b><div class="muted">${esc(D(c).subtitle || '')}</div></div>`).join('')}`;
+}
+function vCmp(id) {
+  const c = get(id); if (!c) return '';
+  const d = D(c);
+  return `<a href="#compare" class="muted">→ חזרה להשוואות</a><div class="card" style="margin-top:8px"><h1>${esc(d.title)} ${intBadge(c)}</h1><p class="muted">${esc(d.subtitle || '')}</p>${cmpTable(c)}
+  ${d.conclusion ? `<div class="box blue" style="margin-top:12px"><h4>השורה התחתונה</h4>${nl(d.conclusion)}</div>` : ''}${d.source ? `<p class="muted">מקורות: ${esc(d.source)}</p>` : ''}${commentsBox(c)}</div>`;
+}
+vCmp.after = (id) => loadComments(id);
+
+function vAdvice() {
+  const ins = byType('insight');
+  const groups = [['redline', 'קווים אדומים – לא מוותרים', 'red'], ['stance', 'עמדות למשא ומתן', 'blue'], ['do', 'מה כן לעשות', 'green'], ['dont', 'מה לא לעשות', 'gold'], ['tip', 'כלים וטיפים להתנהלות', 'blue']];
+  return `<h1>המלצות וקווים אדומים</h1><p class="muted">ההמלצות של BSD לפי כל החומר שנאסף. מתעדכן אחרי כל פגישה וכל מסמך חדש.</p>
+  ${groups.map(([k, t, c]) => { const g = ins.filter((x) => D(x).kind === k); return g.length ? `<h2 style="margin-top:18px">${t}</h2><div class="grid g2">${g.map((x) => `<div class="box ${c}"><h4>${esc(D(x).title)} ${intBadge(x)}</h4>${nl(D(x).body)}${D(x).why ? `<div class="muted" style="margin-top:6px">למה: ${nl(D(x).why)}</div>` : ''}</div>`).join('')}</div>` : ''; }).join('')}`;
+}
+
+function vTimeline() {
+  const evs = byType('event').slice().sort((a, b) => parseDate(D(b).date) - parseDate(D(a).date));
+  return `<h1>ציר זמן של הפרויקט</h1><div class="card"><div class="tl">${evs.map((e) => `<div class="ev ${D(e).side === 'zvi' ? 'zvi' : ''} ${(daysTo(D(e).date) ?? -1) >= 0 ? 'up' : ''}"><b>${fmtD(D(e).date)} · ${esc(D(e).title)} ${intBadge(e)}</b><div class="muted">${nl(D(e).body || '')}</div>${refLink(D(e).ref)}</div>`).join('')}</div></div>`;
+}
+
+function vContacts() {
+  const cs = byType('contact');
+  const sides = [...new Set(cs.map((c) => D(c).org))];
+  return `<div class="flex"><h1>אנשי קשר</h1><span class="sp"></span><button class="btn" onclick="openAdd('contact')">＋ איש קשר</button></div>${sides.map((s) => `<h2 style="margin-top:14px">${esc(s)}</h2><div class="grid g3">${cs.filter((c) => D(c).org === s).map((c) => { const d = D(c); return `<div class="card"><b>${esc(d.name)} ${intBadge(c)}</b><div class="muted">${esc(d.role || '')}</div>${d.phone ? `<div><a href="tel:${esc(d.phone)}">${esc(d.phone)}</a> · <a href="https://wa.me/972${esc(d.phone.replace(/\D/g, '').replace(/^0/, ''))}" target="_blank" rel="noopener">וואטסאפ</a></div>` : ''}${d.email ? `<div><a href="mailto:${esc(d.email)}">${esc(d.email)}</a></div>` : ''}${d.notes ? `<div class="muted" style="margin-top:4px">${nl(d.notes)}</div>` : ''}</div>`; }).join('')}</div>`).join('')}`;
+}
+
+function vGuide() {
+  const g = byKey('set-guide');
+  return `<h1>איך עובדים עם המערכת</h1><div class="card prose">${g ? nl(D(g).text) : ''}</div>`;
+}
+
+/* ---------- what-if calculator (business plan 16.10.2026 base case) ---------- */
+const PRESETS = {
+  zvi: { name: 'הצעה נגדית לצבי (30.11)', gate: 0, share: 30, invest: 0, rule: 'profit', rent: 100000, energy: 50, eur: 135.35, elig: 100, capex: 15.22 },
+  zvi170: { name: 'צבי משלם דמי קליטה 170', gate: 170, share: 30, invest: 0, rule: 'profit', rent: 100000, energy: 50, eur: 135.35, elig: 100, capex: 15.22 },
+  zech: { name: 'זכריה 50/50', gate: 170, share: 50, invest: 50, rule: 'full', rent: 100000, energy: 50, eur: 135.35, elig: 100, capex: 15.22 },
+  alone: { name: 'בר הדס לבד (התוכנית העסקית)', gate: 170, share: 100, invest: 100, rule: 'full', rent: 0, energy: 0, eur: 135.35, elig: 100, capex: 15.22 },
+};
+let CALC = { ...PRESETS.zvi };
+function model(p) {
+  const Y = 10, ramp = [0.7, 0.9], mrv = [125000, 190550, 222788, 229473, 236358, 243447, 250751, 258273, 266021, 274002, 114233, 34606];
+  const capex = p.capex * 1e6, price0 = p.eur * 3.4299, gate = p.gate, rent = p.rent, ePct = p.energy / 100;
+  const gross = [];
+  for (let y = 1; y <= Y; y++) { const e = 1.03 ** (y - 1), r = ramp[y - 1] ?? 1; gross[y + 2] = 9837 * r * (p.elig / 100) * price0 * e; }
+  const comp = [], bh = [];
+  let cum = -capex * (p.invest / 100), be = null; const cumArr = [];
+  for (let y = 1; y <= Y + 2; y++) {
+    const e = 1.03 ** (y - 1), r = y <= Y ? (ramp[y - 1] ?? 1) : 0, feed = 25411.8 * r, bc = 7128 * r;
+    const cred = (gross[y] || 0) * 0.85;
+    let rev = 0, cost = mrv[y - 1] || 0;
+    if (y <= Y) {
+      rev = feed * gate * e + 300 * 700 * e + 297335 * e + 310000 * ePct * e;
+      cost += 2273630 * e + 19 * feed * e + 80 * (bc - 300) * e + rent * e + ((y === 5 || y === 8) ? 800000 * e : 0);
+    }
+    const profit = rev + cred - cost;
+    comp.push(profit);
+    let share;
+    if (p.rule === 'full') share = profit * p.share / 100; else share = profit > 0 ? profit * p.share / 100 : 0;
+    const bhy = share + (y <= Y ? rent * e + 310000 * e - 310000 * ePct * e : 0);
+    bh.push(bhy); cum += bhy; cumArr.push(cum); if (be === null && cum >= 0 && y <= Y) be = y;
+  }
+  const compTotal = comp.reduce((a, b) => a + b, 0) - capex;
+  return { comp, bh, cumArr, compTotal, bhTotal: cum, bhInvest: capex * p.invest / 100, be };
+}
+function vCalc() {
+  const p = CALC;
+  const f = (k, l, step, hint) => `<div><label>${l}</label><input type="number" step="${step}" value="${p[k]}" oninput="CALC['${k}']=+this.value;calcOut()">${hint ? `<div class="muted" style="font-size:.78rem">${hint}</div>` : ''}</div>`;
+  return `<h1>מחשבון "מה אם"</h1><p class="muted">משנים מספר ורואים מיד מה קורה לחברה המשותפת ולבר הדס ב-10 שנים. הבסיס הוא התוכנית העסקית מ-16.10.2026 (72 טון יבש ביום, 7,128 טון ביוצ'אר, 9,837 טון CO₂ בשנה). הכסף מהקרדיטים מגיע שנתיים אחרי הייצור.</p>
+  <div class="chips">${Object.entries(PRESETS).map(([k, v]) => `<button class="chip" onclick="CALC={...PRESETS.${k}};route()">${v.name}</button>`).join('')}</div>
+  <div class="card"><div class="calc-in">
+  ${f('gate', 'דמי קליטה לטון גזם (₪)', 10, 'נקודת איזון בתוכנית: 109 ₪. דובר על 50 ו-170')}
+  ${f('share', 'אחוז בר הדס ברווח החברה', 1, '')}
+  ${f('invest', 'אחוז מההקמה שבר הדס משקיע', 1, '0 = צבי מממן הכול')}
+  <div><label>מתי בר הדס מקבל רווח</label><select onchange="CALC.rule=this.value;calcOut()"><option value="profit" ${p.rule === 'profit' ? 'selected' : ''}>רק משנים רווחיות (לא נושא בהפסד)</option><option value="full" ${p.rule === 'full' ? 'selected' : ''}>שותף מלא, גם בהפסד</option></select></div>
+  ${f('rent', 'שכירות שנתית לבר הדס (₪)', 10000, 'הנחת עבודה. בדיקת השוק: 15–18 ₪ למ"ר בנוי לחודש')}
+  ${f('energy', 'מחיר אנרגיה לבר הדס (% ממה שמשלם היום)', 5, 'היום המשק משלם כ-310 אלף ₪ בשנה')}
+  ${f('eur', 'מחיר קרדיט לטון CO₂ (אירו)', 5, 'בתוכנית: 135.35 אירו')}
+  ${f('elig', 'זכאות לקרדיטים (%)', 5, 'כמה מהקיבוע יוכר בפועל')}
+  ${f('capex', 'עלות הקמה (מיליון ₪)', 0.1, 'בתוכנית 15.22. הצעת Haiqi החדשה גבוהה בכ-0.6 מ\'')}
+  </div></div><div id="calcOut"></div>`;
+}
+vCalc.after = () => calcOut();
+function calcOut() {
+  const m = model(CALC), el = $('#calcOut'); if (!el) return;
+  const max = Math.max(...m.comp.map(Math.abs), 1);
+  el.innerHTML = `<div class="grid g4" style="margin-top:14px">
+  <div class="card kpi"><span>רווח החברה ב-12 שנים (אחרי ההקמה)</span><b class="${m.compTotal < 0 ? 'neg' : 'pos'}">${mil(m.compTotal)}</b></div>
+  <div class="card kpi"><span>נטו לבר הדס ב-12 שנים</span><b class="${m.bhTotal < 0 ? 'neg' : 'pos'}">${mil(m.bhTotal)}</b><span>כולל שכירות וחיסכון באנרגיה</span></div>
+  <div class="card kpi"><span>השקעה של בר הדס</span><b>${mil(m.bhInvest)}</b></div>
+  <div class="card kpi"><span>בר הדס מחזיר את ההשקעה</span><b>${m.bhInvest === 0 ? 'מיידית' : m.be ? 'בשנה ' + m.be : 'לא ב-10 שנים'}</b></div></div>
+  <div class="card" style="margin-top:14px"><h3>רווח החברה המשותפת בכל שנה</h3><div class="bars">${m.comp.map((v, i) => `<div>${v >= 0 ? `<i style="height:${Math.max(2, (v / max) * 80)}%"></i>` : `<i class="n" style="height:${Math.max(2, (-v / max) * 80)}%"></i>`}<span>${i + 1}</span></div>`).join('')}</div>
+  <div class="tbl" style="margin-top:12px"><table><tr><th>שנה</th>${m.comp.map((_, i) => `<th>${i + 1}</th>`).join('')}</tr>
+  <tr><td>רווח החברה</td>${m.comp.map((v) => `<td class="num ${v < 0 ? 'neg' : ''}">${ils(v)}</td>`).join('')}</tr>
+  <tr><td>לבר הדס</td>${m.bh.map((v) => `<td class="num ${v < 0 ? 'neg' : ''}">${ils(v)}</td>`).join('')}</tr>
+  <tr><td>מצטבר בר הדס</td>${m.cumArr.map((v) => `<td class="num ${v < 0 ? 'neg' : ''}">${ils(v)}</td>`).join('')}</tr></table></div>
+  <p class="muted">שנים 11–12: המתקן לפי התוכנית כבר לא מייצר, אבל נכנס הכסף מהקרדיטים של שנים 9–10. עלות ההקמה של החברה נרשמת לפני שנה 1. החישוב לפני מס ולפני מימון בנקאי.</p></div>`;
+}
+
+/* ---------- add / edit ---------- */
+const FORMS = {
+  document: { t: 'מסמך / הערה חדשה', f: [['title', 'כותרת'], ['category', 'קטגוריה', 'cat'], ['date', 'תאריך', 'date'], ['direction', 'כיוון', ['פנימי', 'נשלח', 'התקבל']], ['from', 'מאת'], ['url', 'קישור למסמך (דרייב / מייל)'], ['summary', 'בקצרה', 'ta'], ['meaning', 'מה זה אומר לנו', 'ta']] },
+  task: { t: 'משימה חדשה', f: [['title', 'מה צריך לעשות'], ['owner', 'אחראי', ['ברוך איזון', 'איתן בר הדס', 'אסף בר הדס', 'כולם']], ['due', 'עד מתי', 'date'], ['note', 'הערה', 'ta']] },
+  meeting: { t: 'פגישה חדשה', f: [['title', 'נושא'], ['date', 'תאריך', 'date'], ['time', 'שעה'], ['place', 'מקום'], ['kind', 'סוג', ['פרונטלית', 'זום', 'טלפון']], ['participants', 'משתתפים (מופרדים בפסיק)'], ['summary', 'סיכום / רקע', 'ta']] },
+  question: { t: 'שאלה פתוחה', f: [['title', 'השאלה'], ['area', 'נושא', ['צבי כהן', 'זכריה', 'הקמה ורישוי', 'כספים', 'ציוד', 'קרדיט פחמן', 'אחר']], ['context', 'הקשר', 'ta']] },
+  contact: { t: 'איש קשר', f: [['name', 'שם'], ['org', 'גוף'], ['role', 'תפקיד'], ['phone', 'טלפון'], ['email', 'מייל'], ['notes', 'הערות', 'ta']] },
+};
+function openAdd(type) {
+  if (!type) {
+    $('#modalBox').innerHTML = `<h2>מה רוצים להוסיף?</h2><div class="grid g2">${Object.entries(FORMS).map(([k, v]) => `<button class="btn ghost" onclick="openAdd('${k}')">${v.t}</button>`).join('')}</div><div style="margin-top:14px"><button class="btn ghost" onclick="closeModal()">סגירה</button></div>`;
+    return $('#modal').classList.remove('hidden');
+  }
+  formModal(type, null);
+}
+function formModal(type, item) {
+  const F = FORMS[type]; const d = item ? D(item) : {};
+  const cats = (byKey('set-cats') && D(byKey('set-cats')).order) || [];
+  const field = ([k, l, kind]) => {
+    let v = d[k] == null ? '' : d[k]; if (Array.isArray(v)) v = v.join(', ');
+    if (kind === 'ta') return `<label>${l}</label><textarea name="${k}">${esc(v)}</textarea>`;
+    if (kind === 'date') return `<label>${l}</label><input type="date" name="${k}" value="${esc(String(v).slice(0, 10))}">`;
+    if (kind === 'cat') return `<label>${l}</label><select name="${k}">${cats.map((c) => `<option ${c === v ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+    if (Array.isArray(kind)) return `<label>${l}</label><select name="${k}">${kind.map((c) => `<option ${c === v ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+    return `<label>${l}</label><input name="${k}" value="${esc(v)}">`;
+  };
+  $('#modalBox').innerHTML = `<h2>${item ? 'עריכה' : F.t}</h2><form id="frm">${F.f.map(field).join('')}
+  ${isAdmin() ? `<label><input type="checkbox" name="_internal" style="width:auto" ${item && item.visibility === 'internal' ? 'checked' : ''}> פנימי – רק אני רואה</label>` : ''}
+  <div class="flex" style="margin-top:16px"><button class="btn" type="submit">שמירה</button><button class="btn ghost" type="button" onclick="closeModal()">ביטול</button></div></form>`;
+  $('#modal').classList.remove('hidden');
+  $('#frm').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target), data = {};
+    F.f.forEach(([k]) => { data[k] = fd.get(k) || ''; });
+    if (type === 'meeting') data.participants = String(data.participants || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (type === 'task' && !item) data.status = 'פתוח';
+    if (type === 'question' && !item) data.status = 'פתוח';
+    if (type === 'document' && !item) data.added_by = S.me.name;
+    const vis = fd.get('_internal') ? 'internal' : 'all';
+    if (item) { await api('/api/items/' + item.id, { method: 'PUT', body: { data, visibility: vis } }); }
+    else { await api('/api/items', { method: 'POST', body: { type, data, visibility: vis } }); }
+    closeModal(); await load(); route(); toast('נשמר ✓');
+  };
+}
+function editItem(id) { const i = get(id); formModal(i.type, i); }
+function closeModal() { $('#modal').classList.add('hidden'); }
+
+boot();

@@ -1,0 +1,153 @@
+// NEXUS BH - project control center for Meshek Bar Hadas (BSD)
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const crypto = require('crypto');
+const path = require('path');
+const { Pool } = require('pg');
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 5 });
+const SYNC_KEY = process.env.SYNC_KEY || '';
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '5mb' }));
+app.use(cookieParser());
+
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const COOKIE = 'nxbh';
+const TYPES = ['document', 'meeting', 'task', 'alert', 'comparison', 'insight', 'question', 'contact', 'event', 'note', 'setting'];
+
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+async function userFromToken(token) {
+  if (!token) return null;
+  const r = await pool.query('select id,name,role from users where token_hash=$1', [sha(token)]);
+  return r.rows[0] || null;
+}
+
+// personal link -> cookie
+app.get('/u/:token', async (req, res) => {
+  try {
+    const u = await userFromToken(req.params.token);
+    if (!u) return res.redirect('/?bad=1');
+    res.cookie(COOKIE, req.params.token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 400 * 24 * 3600 * 1000 });
+    await pool.query('update users set last_seen=now() where id=$1', [u.id]);
+    res.redirect('/');
+  } catch (e) { res.status(500).send('שגיאה'); }
+});
+
+app.get('/logout', (req, res) => { res.clearCookie(COOKIE); res.redirect('/'); });
+
+async function auth(req, res, next) {
+  try {
+    const key = req.get('x-sync-key');
+    if (SYNC_KEY && key && key.length > 20 && crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(sha(SYNC_KEY)))) {
+      req.user = { id: 0, name: 'סנכרון', role: 'admin', sync: true };
+      return next();
+    }
+    const u = await userFromToken(req.cookies[COOKIE]);
+    if (!u) return res.status(401).json({ error: 'not_logged_in' });
+    req.user = u;
+    next();
+  } catch (e) { res.status(500).json({ error: 'server' }); }
+}
+const isAdmin = (req) => req.user && req.user.role === 'admin';
+
+app.get('/api/me', auth, (req, res) => res.json({ name: req.user.name, role: req.user.role }));
+
+app.get('/api/items', auth, async (req, res) => {
+  const params = [];
+  let where = '1=1';
+  if (req.query.type) { params.push(req.query.type); where += ` and type=$${params.length}`; }
+  if (!isAdmin(req)) where += " and visibility='all'";
+  const r = await pool.query(`select i.id,i.type,i.visibility,i.data,i.ext_key,i.created_by,i.created_at,i.updated_at,
+     (select count(*) from comments c where c.item_id=i.id)::int as comments
+     from items i where ${where} order by i.id`, params);
+  res.json(r.rows);
+});
+
+function cleanData(d) { return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {}; }
+
+app.post('/api/items', auth, async (req, res) => {
+  const { type, data } = req.body || {};
+  if (!TYPES.includes(type)) return res.status(400).json({ error: 'type' });
+  const vis = isAdmin(req) && req.body.visibility === 'internal' ? 'internal' : 'all';
+  const r = await pool.query('insert into items(type,visibility,data,created_by) values($1,$2,$3,$4) returning *', [type, vis, cleanData(data), req.user.name]);
+  await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)', [req.user.name, 'הוסיף ' + (cleanData(data).title || type), r.rows[0].id]);
+  res.json(r.rows[0]);
+});
+
+app.put('/api/items/:id', auth, async (req, res) => {
+  const id = +req.params.id;
+  const cur = await pool.query('select * from items where id=$1', [id]);
+  const it = cur.rows[0];
+  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  const data = { ...it.data, ...cleanData(req.body.data) };
+  let vis = it.visibility;
+  if (isAdmin(req) && ['all', 'internal'].includes(req.body.visibility)) vis = req.body.visibility;
+  const r = await pool.query('update items set data=$1, visibility=$2, updated_at=now() where id=$3 returning *', [data, vis, id]);
+  await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)', [req.user.name, 'עדכן ' + (data.title || it.type), id]);
+  res.json(r.rows[0]);
+});
+
+app.delete('/api/items/:id', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  await pool.query('delete from items where id=$1', [+req.params.id]);
+  res.json({ ok: true });
+});
+
+// bulk upsert by ext_key (sync)
+app.post('/api/bulk', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  const list = Array.isArray(req.body.items) ? req.body.items : [];
+  let n = 0;
+  for (const x of list) {
+    if (!TYPES.includes(x.type) || !x.ext_key) continue;
+    const vis = x.visibility === 'internal' ? 'internal' : 'all';
+    await pool.query(`insert into items(type,visibility,data,ext_key,created_by) values($1,$2,$3,$4,$5)
+      on conflict (ext_key) do update set type=excluded.type, visibility=excluded.visibility,
+      data = case when $6::boolean and items.data ? 'status' then excluded.data || jsonb_build_object('status', items.data->'status') else excluded.data end,
+      updated_at=now()`, [x.type, vis, cleanData(x.data), x.ext_key, req.user.name, !!req.body.keepStatus]);
+    n++;
+  }
+  if (req.body.removeMissingPrefix) {
+    const keys = list.map((x) => x.ext_key).filter(Boolean);
+    await pool.query('delete from items where ext_key like $1 and not (ext_key = any($2))', [req.body.removeMissingPrefix + '%', keys]);
+  }
+  await pool.query('insert into activity(who,what) values($1,$2)', [req.user.name, `סנכרון: ${n} פריטים`]);
+  res.json({ ok: true, n });
+});
+
+app.get('/api/items/:id/comments', auth, async (req, res) => {
+  const it = (await pool.query('select visibility from items where id=$1', [+req.params.id])).rows[0];
+  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.json([]);
+  const r = await pool.query('select id,author,body,created_at from comments where item_id=$1 order by id', [+req.params.id]);
+  res.json(r.rows);
+});
+app.post('/api/items/:id/comments', auth, async (req, res) => {
+  const body = String((req.body || {}).body || '').trim().slice(0, 5000);
+  if (!body) return res.status(400).json({ error: 'empty' });
+  const it = (await pool.query('select visibility,data from items where id=$1', [+req.params.id])).rows[0];
+  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  const r = await pool.query('insert into comments(item_id,author,body) values($1,$2,$3) returning *', [+req.params.id, req.user.name, body]);
+  await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)', [req.user.name, 'הגיב על ' + (it.data.title || ''), +req.params.id]);
+  res.json(r.rows[0]);
+});
+
+app.get('/api/activity', auth, async (req, res) => {
+  const r = await pool.query(`select a.who,a.what,a.item_id,a.at from activity a left join items i on i.id=a.item_id
+    where ($1::boolean or a.item_id is null or i.visibility='all') order by a.id desc limit 40`, [isAdmin(req)]);
+  res.json(r.rows);
+});
+
+app.get('/healthz', async (req, res) => { try { await pool.query('select 1'); res.send('ok'); } catch (e) { res.status(500).send('db'); } });
+
+app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '5m' }));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+const port = process.env.PORT || 10000;
+app.listen(port, () => console.log('NEXUS BH on', port));
