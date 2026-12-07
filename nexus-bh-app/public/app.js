@@ -14,8 +14,8 @@ const parseDate = (s) => { if (!s) return null; const d = new Date(s); return is
 const fmtD = (s) => { const d = parseDate(s); return d ? d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : (s || ''); };
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const daysTo = (s) => { const d = parseDate(s); if (!d) return null; const x = new Date(d); x.setHours(0, 0, 0, 0); return Math.round((x - today()) / 864e5); };
-const ils = (n) => (n < 0 ? '−' : '') + '₪' + Math.round(Math.abs(n)).toLocaleString('en-US');
-const mil = (n) => (n < 0 ? '−' : '') + (Math.abs(n) / 1e6).toFixed(2) + ' מ\' ₪';
+const ils = (n) => `<span dir="ltr">${n < 0 ? '-' : ''}${Math.round(Math.abs(n)).toLocaleString('en-US')}</span> ₪`;
+const mil = (n) => `<span dir="ltr">${n < 0 ? '-' : ''}${(Math.abs(n) / 1e6).toFixed(2)}</span> מ' ₪`;
 const intBadge = (i) => (i.visibility === 'internal' ? '<span class="badge-int">פנימי · רק ברוך</span>' : '');
 const list = (arr) => (arr && arr.length ? '<ul>' + arr.map((x) => '<li>' + nl(x) + '</li>').join('') + '</ul>' : '');
 
@@ -163,7 +163,7 @@ async function loadComments(id) {
 async function addComment(id) { const v = $('#cmtIn').value.trim(); if (!v) return; await api(`/api/items/${id}/comments`, { method: 'POST', body: { body: v } }); $('#cmtIn').value = ''; const it = get(id); if (it) it.comments = (it.comments || 0) + 1; loadComments(id); toast('ההערה נשמרה'); }
 
 function vZvi() {
-  const pos = byKey('cmp-positions');
+  const pos = byKey('c-positions');
   const evs = byType('event').filter((e) => D(e).side === 'zvi').sort((a, b) => parseDate(D(a).date) - parseDate(D(b).date));
   const docs = sortDate(byType('document').filter((d) => D(d).category === 'צבי כהן'));
   const ins = byType('insight').filter((x) => D(x).area === 'צבי כהן');
