@@ -141,3 +141,5 @@ tr.hl td{background:#fffbea}
   h1{font-size:1.3rem}
 }
 @media print{.top,.side,#addBtn{display:none} main{margin:0}}
+
+@media (max-width:620px){.tbl td,.tbl th{min-width:120px}.hero .meta:last-child{display:none}}

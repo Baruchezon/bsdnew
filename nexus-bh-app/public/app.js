@@ -41,6 +41,8 @@ async function boot() {
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+  if (isAdmin()) $('#side').insertAdjacentHTML('beforeend', '');
+  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i>🔑</i>משתמשים ולינקים</a>');
   await load();
   window.addEventListener('hashchange', route);
   route();
@@ -49,7 +51,7 @@ async function boot() {
 /* ---------- router ---------- */
 const ROUTES = {
   home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
-  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide,
+  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers,
 };
 function route() {
   const [r, id] = (location.hash.slice(1) || 'home').split('/');
@@ -267,6 +269,24 @@ function vGuide() {
   const g = byKey('set-guide');
   return `<h1>איך עובדים עם המערכת</h1><div class="card prose">${g ? nl(D(g).text) : ''}</div>`;
 }
+
+function vUsers() {
+  if (!isAdmin()) return '';
+  return `<h1>משתמשים ולינקים אישיים</h1><p class="muted">כל משתמש נכנס דרך לינק אישי. "לינק חדש" יוצר לינק טרי ומבטל את הקודם – שימושי אם לינק נשלח לאדם הלא נכון. אחרי היצירה אפשר לשלוח אותו ישר בוואטסאפ.</p>
+  <div class="card" id="usersBox">טוען…</div><div class="card" style="margin-top:14px"><h3>הוספת משתמש</h3><div class="flex"><input id="newUser" placeholder="שם מלא" style="max-width:260px"><button class="btn" onclick="newUser()">יצירת משתמש ולינק</button></div><div id="newUserOut"></div></div>`;
+}
+vUsers.after = async () => {
+  const us = await api('/api/admin/users');
+  $('#usersBox').innerHTML = us.map((u) => `<div class="task"><div class="sp"><div class="t">${esc(u.name)} <span class="tag gray">${u.role === 'admin' ? 'מנהל' : 'משתמש'}</span></div><div class="muted">${u.last_seen ? 'נכנס לאחרונה: ' + new Date(u.last_seen).toLocaleString('he-IL') : 'עוד לא נכנס'}</div><div id="lk${u.id}"></div></div><button class="btn sm" onclick="newLink(${u.id})">לינק חדש</button></div>`).join('');
+};
+function phoneOf(name) { const c = byType('contact').find((x) => D(x).name === name); return c && D(c).phone ? '972' + D(c).phone.replace(/\D/g, '').replace(/^0/, '') : ''; }
+function linkBox(r) {
+  const msg = encodeURIComponent(`שלום ${r.name.split(' ')[0]}, זה הלינק האישי שלך למערכת NEXUS BH – מרכז ניהול פרויקט הביוצ'אר. פותחים אותו פעם אחת בכל מכשיר, והמערכת זוכרת אותך. לא להעביר לאחרים.\n${r.link}`);
+  const ph = phoneOf(r.name);
+  return `<div class="box green" style="margin-top:6px"><div style="direction:ltr;word-break:break-all;font-size:.85rem">${esc(r.link)}</div><div class="flex" style="margin-top:6px"><button class="btn sm ghost" onclick="navigator.clipboard.writeText('${esc(r.link)}');toast('הועתק')">העתקה</button><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${msg}">שליחה בוואטסאפ</a></div></div>`;
+}
+async function newLink(id) { if (!confirm('ליצור לינק חדש? הלינק הקודם של המשתמש יפסיק לעבוד.')) return; const r = await api(`/api/admin/users/${id}/link`, { method: 'POST' }); $('#lk' + id).innerHTML = linkBox(r); }
+async function newUser() { const n = $('#newUser').value.trim(); if (!n) return; const r = await api('/api/admin/users', { method: 'POST', body: { name: n } }); $('#newUserOut').innerHTML = linkBox(r); vUsers.after(); }
 
 /* ---------- what-if calculator (business plan 16.10.2026 base case) ---------- */
 const PRESETS = {

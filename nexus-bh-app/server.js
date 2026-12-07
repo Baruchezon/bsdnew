@@ -144,6 +144,30 @@ app.get('/api/activity', auth, async (req, res) => {
   res.json(r.rows);
 });
 
+// admin: list users and issue a fresh personal link (old link stops working)
+app.get('/api/admin/users', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  const r = await pool.query('select id,name,role,last_seen from users order by id');
+  res.json(r.rows);
+});
+app.post('/api/admin/users/:id/link', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  const token = crypto.randomBytes(24).toString('base64url');
+  const r = await pool.query('update users set token_hash=$1 where id=$2 returning id,name', [sha(token), +req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ error: 'nf' });
+  const self = +req.params.id === req.user.id;
+  if (self) res.cookie(COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 400 * 24 * 3600 * 1000 });
+  res.json({ name: r.rows[0].name, link: `${req.protocol}://${req.get('host')}/u/${token}` });
+});
+app.post('/api/admin/users', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  const name = String((req.body || {}).name || '').trim().slice(0, 60);
+  if (!name) return res.status(400).json({ error: 'name' });
+  const token = crypto.randomBytes(24).toString('base64url');
+  await pool.query("insert into users(name,role,token_hash) values($1,'member',$2)", [name, sha(token)]);
+  res.json({ name, link: `${req.protocol}://${req.get('host')}/u/${token}` });
+});
+
 app.get('/healthz', async (req, res) => { try { await pool.query('select 1'); res.send('ok'); } catch (e) { res.status(500).send('db'); } });
 
 app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '5m' }));
