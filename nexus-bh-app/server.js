@@ -269,13 +269,19 @@ app.get('/api/items/:id/text', auth, async (req, res) => {
 });
 const SEARCH_CACHE = { at: 0, docs: [] };
 const sNorm = (s) => String(s || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/[״"׳'`]/g, '').replace(/(\d),(?=\d{3})/g, '$1').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
-function sStem(w) {
-  let x = w;
-  if (/^[א-ת]+$/.test(x)) {
-    if (x.length > 4 && /^(וה|שה|וב|ול|ומ|מה|בה|לה|כש|וש)/.test(x)) x = x.slice(2); else if (x.length > 3 && /^[והבלמשכ]/.test(x)) x = x.slice(1);
-    if (x.length > 4 && /(ים|ות)$/.test(x)) x = x.slice(0, -2); else if (x.length > 3 && /[הת]$/.test(x)) x = x.slice(0, -1);
+function sVariants(w) {
+  const v = new Set([w]);
+  if (/^[א-ת]+$/.test(w)) {
+    const pre = [w];
+    if (w.length > 4 && /^(וה|שה|וב|ול|ומ|מה|בה|לה|כש|וש|כה)/.test(w)) pre.push(w.slice(2));
+    if (w.length > 3 && /^[והבלמשכ]/.test(w)) pre.push(w.slice(1));
+    for (const p of pre) {
+      v.add(p);
+      if (p.length > 4 && /(ים|ות)$/.test(p)) v.add(p.slice(0, -2));
+      if (p.length > 3 && /[הת]$/.test(p)) v.add(p.slice(0, -1));
+    }
   }
-  return x;
+  return [...v].filter((x) => x.length >= 3 || /\d/.test(x) || (x.length >= 2 && /[a-z]/.test(x)));
 }
 async function searchDocs() {
   if (Date.now() - SEARCH_CACHE.at < 60000) return SEARCH_CACHE.docs;
@@ -294,22 +300,24 @@ app.get('/api/search', auth, async (req, res) => {
   try {
     const q = String(req.query.q || '').slice(0, 200);
     const phrases = []; const rest = q.replace(/"([^"]+)"|״([^״]+)״/g, (m, a, b) => { phrases.push(sNorm(a || b).trim()); return ' '; });
-    const terms = [...new Set(sNorm(rest).split(/[\s,;:!?()\[\]]+/).filter((w) => w.length > 1).map(sStem).filter((w) => w.length > 1))];
-    const needles = [...phrases.filter(Boolean), ...terms];
-    if (!needles.length) return res.json({ q, results: [] });
+    const words = [...new Set(sNorm(rest).split(/[\s,;:!?()\[\]]+/).filter((w) => w.length > 1))];
+    const groups = [...phrases.filter(Boolean).map((p) => ({ v: [p], ph: true })), ...words.map((w) => ({ v: sVariants(w).length ? sVariants(w) : [w] }))];
+    const needles = [...new Set(groups.flatMap((g) => g.v))];
+    if (!groups.length) return res.json({ q, results: [] });
     const docs = (await searchDocs()).filter((x) => x.visibility === 'all' || isAdmin(req));
     const out = [];
     for (const x of docs) {
       let score = 0, ok = true;
-      for (const n of needles) {
-        let c = 0, i = x.norm.indexOf(n);
-        if (i < 0) { ok = false; break; }
-        while (i >= 0 && c < 50) { c++; i = x.norm.indexOf(n, i + n.length); }
-        score += Math.min(c, 20) + (x.ntitle.includes(n) ? 25 : 0) + (phrases.includes(n) ? 10 : 0);
+      const hit = [];
+      for (const g of groups) {
+        let best = 0, bn = null;
+        for (const n of g.v) { let c = 0, i = x.norm.indexOf(n); while (i >= 0 && c < 50) { c++; i = x.norm.indexOf(n, i + n.length); } if (c > best || (c && bn && n.length > bn.length && c === best)) { best = c; bn = n; } }
+        if (!best) { ok = false; break; }
+        hit.push(bn); score += Math.min(best, 20) + (g.v.some((n) => x.ntitle.includes(n)) ? 25 : 0) + (g.ph ? 10 : 0);
       }
       if (!ok) continue;
       const snips = []; const seen = new Set();
-      for (const n of needles) {
+      for (const n of hit) {
         let i = x.norm.indexOf(n), k = 0;
         while (i >= 0 && k < 2 && snips.length < 4) {
           const b = Math.max(0, i - 90); const key = Math.floor(b / 120);
