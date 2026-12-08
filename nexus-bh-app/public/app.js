@@ -365,7 +365,7 @@ async function pdfDoc(id) {
   await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
   const wrap = document.createElement('div'); wrap.className = 'pdfwrap'; wrap.innerHTML = docPrintHtml(get(id)); document.body.appendChild(wrap);
   const name = String(D(get(id)).title || 'מסמך').replace(/[\\/:*?"<>|#&']/g, '').slice(0, 80) + '.pdf';
-  try { await html2pdf().set({ margin: [12, 12, 14, 12], filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css', 'legacy'] } }).from(wrap.firstChild).save(); }
+  try { await html2pdf().set({ margin: [12, 12, 14, 12], filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, letterRendering: true }, jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css'], avoid: ['tr', 'h2', 'li'] } }).from(wrap.firstChild).save(); }
   finally { wrap.remove(); }
 }
 
