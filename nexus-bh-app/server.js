@@ -4,6 +4,7 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const { Pool } = require('pg');
+const nodemailer = require('nodemailer');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 5 });
 const SYNC_KEY = process.env.SYNC_KEY || '';
@@ -25,9 +26,57 @@ app.use((req, res, next) => {
 
 async function userFromToken(token) {
   if (!token) return null;
-  const r = await pool.query('select id,name,role from users where token_hash=$1', [sha(token)]);
+  const h = sha(token);
+  let r = await pool.query('select id,name,role from users where token_hash=$1', [h]);
+  if (r.rows[0]) return r.rows[0];
+  r = await pool.query('select u.id,u.name,u.role from sessions s join users u on u.id=s.user_id where s.token_hash=$1 and s.expires > now()', [h]);
   return r.rows[0] || null;
 }
+
+/* ---------- login by e-mail code (sent from Baruch's mailbox) ---------- */
+const MAIL_READY = !!(process.env.SMTP_USER && process.env.SMTP_PASS);
+const mailer = MAIL_READY ? nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.gmail.com', port: +(process.env.SMTP_PORT || 465), secure: (process.env.SMTP_PORT || '465') === '465', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } }) : null;
+const MAIL_FROM = process.env.MAIL_FROM || `"ברוך איזון" <${process.env.SMTP_USER || ''}>`;
+const normEmail = (e) => String(e || '').trim().toLowerCase();
+async function userByEmail(email) {
+  const e = normEmail(email); if (!e || !e.includes('@')) return null;
+  const r = await pool.query("select id,name,role,email from users where exists (select 1 from unnest(string_to_array(lower(replace(coalesce(email,''),' ','')), ',')) x where x=$1)", [e]);
+  return r.rows[0] || null;
+}
+app.post('/api/login/request', async (req, res) => {
+  try {
+    if (!MAIL_READY) return res.status(503).json({ error: 'mail_not_ready' });
+    const email = normEmail(req.body && req.body.email);
+    const recent = await pool.query("select count(*)::int n from login_codes where email=$1 and created_at > now() - interval '15 minutes'", [email]);
+    if (recent.rows[0].n >= 3) return res.status(429).json({ error: 'too_many' });
+    const u = await userByEmail(email);
+    if (u) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      await pool.query("insert into login_codes(email,user_id,code_hash,expires) values($1,$2,$3, now() + interval '10 minutes')", [email, u.id, sha(email + ':' + code)]);
+      await mailer.sendMail({ from: MAIL_FROM, to: email, subject: `קוד כניסה ל-NEXUS BH: ${code}`,
+        text: `שלום ${u.name.split(' ')[0]},\n\nקוד הכניסה שלך למערכת NEXUS BH – משק בר הדס: ${code}\nהקוד בתוקף ל-10 דקות.\n\nאם לא ביקשת קוד, אפשר להתעלם מהמייל.\n\nברוך איזון\nBSD Business Brokers Israel | 077-4446707`,
+        html: `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;color:#17365D">שלום ${u.name.split(' ')[0]},<br><br>קוד הכניסה שלך למערכת <b>NEXUS BH – משק בר הדס</b>:<div style="font-size:34px;font-weight:700;letter-spacing:6px;margin:16px 0;color:#0b2d5c">${code}</div>הקוד בתוקף ל-10 דקות.<br>אם לא ביקשת קוד, אפשר להתעלם מהמייל.<br><br>ברוך איזון<br><span style="color:#C89B2C">BSD Business Brokers Israel</span> | 077-4446707</div>` });
+    } else {
+      await pool.query("insert into login_codes(email,user_id,code_hash,expires) values($1,null,'x', now())", [email]);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error('login/request', e.message); res.status(500).json({ error: 'send_failed' }); }
+});
+app.post('/api/login/verify', async (req, res) => {
+  try {
+    const email = normEmail(req.body && req.body.email); const code = String((req.body && req.body.code) || '').replace(/\D/g, '');
+    const r = await pool.query("select id,user_id,code_hash,attempts from login_codes where email=$1 and user_id is not null and expires > now() and used=false order by id desc limit 1", [email]);
+    const row = r.rows[0];
+    if (!row || row.attempts >= 5) return res.status(400).json({ error: 'expired' });
+    if (row.code_hash !== sha(email + ':' + code)) { await pool.query('update login_codes set attempts=attempts+1 where id=$1', [row.id]); return res.status(400).json({ error: 'wrong' }); }
+    await pool.query('update login_codes set used=true where id=$1', [row.id]);
+    const token = crypto.randomBytes(24).toString('base64url');
+    await pool.query("insert into sessions(token_hash,user_id,expires) values($1,$2, now() + interval '400 days')", [sha(token), row.user_id]);
+    await pool.query('update users set last_seen=now() where id=$1', [row.user_id]);
+    res.cookie(COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 400 * 24 * 3600 * 1000 });
+    res.json({ ok: true });
+  } catch (e) { console.error('login/verify', e.message); res.status(500).json({ error: 'server' }); }
+});
 
 // personal link -> cookie
 app.get('/u/:token', async (req, res) => {
@@ -40,7 +89,7 @@ app.get('/u/:token', async (req, res) => {
   } catch (e) { res.status(500).send('שגיאה'); }
 });
 
-app.get('/logout', (req, res) => { res.clearCookie(COOKIE); res.redirect('/'); });
+app.get('/logout', async (req, res) => { try { if (req.cookies[COOKIE]) await pool.query('delete from sessions where token_hash=$1', [sha(req.cookies[COOKIE])]); } catch (e) {} res.clearCookie(COOKIE); res.redirect('/'); });
 
 async function auth(req, res, next) {
   try {

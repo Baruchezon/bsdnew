@@ -157,3 +157,9 @@ tr.hl td{background:#fffbea}
 .cal .e.task{background:var(--orange)} .cal .e.alert{background:var(--red)}
 .selrow{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}.selrow select{width:auto;min-width:160px}
 @media (max-width:620px){.catalog{grid-template-columns:1fr 1fr}.cal .d{min-height:58px;font-size:.68rem}.cal .e{font-size:.62rem}}
+
+.lform{display:flex;flex-direction:column;gap:10px;max-width:340px;margin:14px auto 0}
+.lform input{font:inherit;font-size:1.05rem;padding:12px 14px;border:1px solid #cfd8e6;border-radius:12px;text-align:center}
+.lform #lCode{letter-spacing:8px;font-size:1.4rem;font-weight:700}
+.lform a{font-size:.9rem}
+.lerr{color:#c62828;min-height:1.2em;font-weight:600}

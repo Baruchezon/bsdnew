@@ -1,6 +1,6 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 07.12.2026 | 19:30';
+const VERSION = 'גרסה: 08.12.2026 | 08:00';
 const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,6 +26,22 @@ async function api(path, opt = {}) {
   return r.json();
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
+async function loginRequest() {
+  const email = $('#lEmail').value.trim(); $('#lErr').textContent = ''; $('#lBtn1').disabled = true;
+  try {
+    const r = await fetch('/api/login/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    if (r.status === 429) $('#lErr').textContent = 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.';
+    else if (r.status === 503) $('#lErr').textContent = 'שליחת קודים עוד לא הופעלה. פנו לברוך.';
+    else if (!r.ok) $('#lErr').textContent = 'לא הצלחנו לשלוח את הקוד. נסו שוב.';
+    else { $('#lf1').classList.add('hidden'); $('#lf2').classList.remove('hidden'); $('#lSent').textContent = 'אם הכתובת ' + email + ' רשומה במערכת, נשלח אליה קוד. הקוד בתוקף ל-10 דקות.'; $('#lCode').focus(); }
+  } finally { $('#lBtn1').disabled = false; }
+}
+async function loginVerify() {
+  const r = await fetch('/api/login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: $('#lEmail').value.trim(), code: $('#lCode').value }) });
+  if (r.ok) { $('#login').classList.add('hidden'); boot(); return; }
+  const j = await r.json().catch(() => ({}));
+  $('#lErr').textContent = j.error === 'wrong' ? 'הקוד שגוי. נסו שוב.' : 'הקוד פג או נוצל. בקשו קוד חדש.';
+}
 function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
 
 async function load() {

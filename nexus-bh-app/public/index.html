@@ -16,8 +16,19 @@
 <div id="login" class="login hidden">
   <img src="/logo.webp" alt="NEXUS BH">
   <h1>מרכז ניהול הפרויקט של משק בר הדס</h1>
-  <p>הכניסה למערכת היא דרך הלינק האישי שקיבלתם מברוך.<br>פותחים אותו פעם אחת, והמערכת זוכרת אתכם במכשיר הזה.</p>
-  <p class="muted">אין לכם לינק? פנו לברוך איזון: 054-2424999</p>
+  <form id="lf1" class="lform" onsubmit="event.preventDefault();loginRequest()">
+    <p>כניסה עם המייל שלכם. נשלח אליכם קוד בן 6 ספרות.</p>
+    <input id="lEmail" type="email" inputmode="email" autocomplete="email" placeholder="כתובת המייל שלכם" required>
+    <button class="btn gold" id="lBtn1">שלחו לי קוד</button>
+  </form>
+  <form id="lf2" class="lform hidden" onsubmit="event.preventDefault();loginVerify()">
+    <p id="lSent">שלחנו קוד למייל. הקוד בתוקף ל-10 דקות.</p>
+    <input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="הקוד מהמייל" required>
+    <button class="btn gold">כניסה</button>
+    <a href="#" onclick="event.preventDefault();$('#lf2').classList.add('hidden');$('#lf1').classList.remove('hidden')">לא הגיע קוד? לשלוח שוב</a>
+  </form>
+  <p id="lErr" class="lerr"></p>
+  <p class="muted">המערכת זוכרת אתכם במכשיר אחרי הכניסה. לבעיה בכניסה: ברוך איזון 054-2424999</p>
 </div>
 
 <div id="app" class="hidden">
