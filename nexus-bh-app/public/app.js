@@ -52,7 +52,7 @@ async function load() {
 async function boot() {
   try { S.me = await api('/api/me'); } catch (e) { return; }
   $('#app').classList.remove('hidden');
-  $('#who').textContent = S.me.name + (isAdmin() ? ' · מנהל' : '');
+  $('#who').textContent = S.me.name + (isAdmin() ? ' · סופר-אדמין' : '');
   $('#ver').textContent = VERSION;
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#addBtn').onclick = () => openAdd();
@@ -160,7 +160,7 @@ function vHome() {
   let wk = '', last = '';
   ev.forEach((e) => {
     const key = e.d.toDateString();
-    if (key !== last) { last = key; wk += `<div class="db-day">${e.d.getTime() === start.getTime() ? 'היום · ' : ''}${HE_DAYS[e.d.getDay()]}' ${e.d.getDate()}.${e.d.getMonth() + 1}</div>`.replace("''", "'"); }
+    if (key !== last) { last = key; wk += `<div class="db-day">${e.d.toDateString() === start.toDateString() ? 'היום · ' : ''}${HE_DAYS[e.d.getDay()]}' ${e.d.getDate()}.${e.d.getMonth() + 1}</div>`.replace("''", "'"); }
     const d = D(e.i);
     wk += e.k === 'm' ? `<a class="db-it" href="#meeting/${e.i.id}"><span class="db-dot" style="background:var(--navy)"></span><b>${esc(d.time ? d.time.split(/[–-]/)[0] + ' ' : '')}${esc(d.title)}</b><span class="db-w">פגישה</span></a>`
       : `<div class="db-it"><input type="checkbox" class="db-chk" title="בוצע" onchange="toggleTask(${e.i.id})"><span class="db-dot" style="background:${e.late ? 'var(--db-red)' : 'var(--db-org)'}"></span><span>${esc(d.title)}${e.late ? ' <span class="db-late">באיחור</span>' : ''}</span><span class="db-w">${esc((d.owner || '').split(' ')[0])}${d.status === 'בטיפול' ? ' · בטיפול' : ''}</span></div>`;
