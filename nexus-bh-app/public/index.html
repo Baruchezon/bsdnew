@@ -20,6 +20,7 @@
     <p>כניסה עם המייל שלכם. נשלח אליכם קוד בן 6 ספרות.</p>
     <input id="lEmail" type="email" inputmode="email" autocomplete="email" placeholder="כתובת המייל שלכם" required>
     <button class="btn gold" id="lBtn1">שלחו לי קוד</button>
+    <a href="#" onclick="event.preventDefault();if(!$('#lEmail').value.trim()){$('#lErr').textContent='קודם מקלידים את כתובת המייל';return}$('#lf1').classList.add('hidden');$('#lf2').classList.remove('hidden');$('#lCode').focus()">כבר קיבלתי קוד במייל</a>
   </form>
   <form id="lf2" class="lform hidden" onsubmit="event.preventDefault();loginVerify()">
     <p id="lSent">שלחנו קוד למייל. הקוד בתוקף ל-10 דקות.</p>
