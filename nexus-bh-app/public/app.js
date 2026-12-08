@@ -1,6 +1,6 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 08.12.2026 | 08:00';
+const VERSION = 'גרסה: 08.12.2026 | 08:30';
 const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,7 +58,7 @@ async function boot() {
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   if (isAdmin()) $('#side').insertAdjacentHTML('beforeend', '');
-  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i>🔑</i>משתמשים ולינקים</a>');
+  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i>🔑</i>משתמשים</a>');
   await load();
   window.addEventListener('hashchange', route);
   route();
@@ -300,21 +300,32 @@ function vGuide() {
 
 function vUsers() {
   if (!isAdmin()) return '';
-  return `<h1>משתמשים ולינקים אישיים</h1><p class="muted">כל משתמש נכנס דרך לינק אישי. "לינק חדש" יוצר לינק טרי ומבטל את הקודם – שימושי אם לינק נשלח לאדם הלא נכון. אחרי היצירה אפשר לשלוח אותו ישר בוואטסאפ.</p>
-  <div class="card" id="usersBox">טוען…</div><div class="card" style="margin-top:14px"><h3>הוספת משתמש</h3><div class="flex"><input id="newUser" placeholder="שם מלא" style="max-width:260px"><button class="btn" onclick="newUser()">יצירת משתמש ולינק</button></div><div id="newUserOut"></div></div>`;
+  return `<h1>משתמשים</h1><p class="muted">הכניסה למערכת היא בקוד שנשלח למייל. כדי לצרף מישהו: כותבים שם ואימייל ולוחצים "הוספה ושליחת הזמנה". המשתמש מקבל מ-baruch@bsd-bbi.co.il מייל עם קוד והנחיה מסודרת איך להיכנס. משתמש רגיל רואה הכול חוץ מהחומר הפנימי, ולא יכול למחוק או לנהל משתמשים.</p>
+  <div class="card"><h3>הוספת משתמש</h3><form class="flex" onsubmit="event.preventDefault();newUser()"><input id="nuName" placeholder="שם מלא" required style="max-width:220px"><input id="nuEmail" type="email" placeholder="אימייל" required style="max-width:260px" dir="ltr"><button class="btn gold" id="nuBtn">הוספה ושליחת הזמנה</button></form><div id="newUserOut" class="muted" style="margin-top:8px"></div></div>
+  <div class="card" id="usersBox" style="margin-top:14px">טוען…</div>`;
 }
 vUsers.after = async () => {
   const us = await api('/api/admin/users');
-  $('#usersBox').innerHTML = us.map((u) => `<div class="task"><div class="sp"><div class="t">${esc(u.name)} <span class="tag gray">${u.role === 'admin' ? 'מנהל' : 'משתמש'}</span></div><div class="muted">${u.last_seen ? 'נכנס לאחרונה: ' + new Date(u.last_seen).toLocaleString('he-IL') : 'עוד לא נכנס'}</div><div id="lk${u.id}"></div></div><button class="btn sm" onclick="newLink(${u.id})">לינק חדש</button></div>`).join('');
+  $('#usersBox').innerHTML = '<h3>משתמשים קיימים</h3>' + us.map((u) => `<div class="task"><div class="sp"><div class="t">${esc(u.name)} <span class="tag ${u.role === 'admin' ? '' : 'gray'}">${u.role === 'admin' ? 'סופר-אדמין' : 'משתמש'}</span>${u.active ? '' : ' <span class="tag red">חסום</span>'}</div>
+    <div class="muted" dir="ltr" style="text-align:right">${esc((u.email || '').split(',')[0])}</div><div class="muted">${u.last_seen ? 'נכנס לאחרונה: ' + new Date(u.last_seen).toLocaleString('he-IL') : 'עוד לא נכנס'}</div></div>
+    ${u.role === 'admin' ? '' : `<div class="flex"><button class="btn sm" onclick="reInvite(${u.id},'${esc(u.name)}')">שליחת הזמנה שוב</button>${u.active ? `<button class="btn sm ghost" onclick="blockUser(${u.id},'${esc(u.name)}')">חסימה</button>` : ''}<button class="btn sm ghost" onclick="delUser(${u.id},'${esc(u.name)}')">מחיקה</button></div>`}</div>`).join('');
 };
-function phoneOf(name) { const c = byType('contact').find((x) => D(x).name === name); return c && D(c).phone ? '972' + D(c).phone.replace(/\D/g, '').replace(/^0/, '') : ''; }
-function linkBox(r) {
-  const msg = encodeURIComponent(`שלום ${r.name.split(' ')[0]}, זה הלינק האישי שלך למערכת NEXUS BH – מרכז ניהול פרויקט הביוצ'אר. פותחים אותו פעם אחת בכל מכשיר, והמערכת זוכרת אותך. לא להעביר לאחרים.\n${r.link}`);
-  const ph = phoneOf(r.name);
-  return `<div class="box green" style="margin-top:6px"><div style="direction:ltr;word-break:break-all;font-size:.85rem">${esc(r.link)}</div><div class="flex" style="margin-top:6px"><button class="btn sm ghost" onclick="navigator.clipboard.writeText('${esc(r.link)}');toast('הועתק')">העתקה</button><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${msg}">שליחה בוואטסאפ</a></div></div>`;
+const ERRS = { mail_not_ready: 'שליחת המיילים עוד לא הופעלה (חסרה סיסמת האפליקציה של ג\'ימייל).', exists: 'כבר קיים משתמש עם המייל הזה.', input: 'צריך שם ואימייל תקין.', send_failed: 'המשתמש נוצר, אבל שליחת המייל נכשלה. אפשר ללחוץ "שליחת הזמנה שוב".' };
+async function adminCall(path, opt) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opt, body: opt && opt.body ? JSON.stringify(opt.body) : undefined });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(ERRS[j.error] || 'משהו השתבש. נסו שוב.'); return j;
 }
-async function newLink(id) { if (!confirm('ליצור לינק חדש? הלינק הקודם של המשתמש יפסיק לעבוד.')) return; const r = await api(`/api/admin/users/${id}/link`, { method: 'POST' }); $('#lk' + id).innerHTML = linkBox(r); }
-async function newUser() { const n = $('#newUser').value.trim(); if (!n) return; const r = await api('/api/admin/users', { method: 'POST', body: { name: n } }); $('#newUserOut').innerHTML = linkBox(r); vUsers.after(); }
+async function newUser() {
+  const name = $('#nuName').value.trim(), email = $('#nuEmail').value.trim(); if (!name || !email) return;
+  if (!confirm(`לשלוח הזמנה למערכת אל ${name} (${email})?`)) return;
+  $('#nuBtn').disabled = true;
+  try { await adminCall('/api/admin/users', { method: 'POST', body: { name, email } }); $('#newUserOut').textContent = `נשלחה הזמנה אל ${name}. הקוד במייל בתוקף ל-24 שעות.`; $('#nuName').value = ''; $('#nuEmail').value = ''; }
+  catch (e) { $('#newUserOut').textContent = e.message; }
+  $('#nuBtn').disabled = false; vUsers.after();
+}
+async function reInvite(id, n) { if (!confirm(`לשלוח שוב הזמנה עם קוד חדש אל ${n}?`)) return; try { await adminCall(`/api/admin/users/${id}/invite`, { method: 'POST' }); toast('ההזמנה נשלחה ✓'); } catch (e) { toast(e.message); } vUsers.after(); }
+async function blockUser(id, n) { if (!confirm(`לחסום את ${n}? הוא ינותק מיד ולא יוכל לקבל קוד.`)) return; await adminCall(`/api/admin/users/${id}/block`, { method: 'POST' }); toast('נחסם'); vUsers.after(); }
+async function delUser(id, n) { if (!confirm(`למחוק את המשתמש ${n}? ההערות שכתב נשארות.`)) return; await adminCall(`/api/admin/users/${id}`, { method: 'DELETE' }); toast('נמחק'); vUsers.after(); }
 
 /* ---------- Ask NEXUS ---------- */
 const STOP = new Set('מה מי איך למה מתי איפה כמה האם יש אין של את על עם זה זו הוא היא הם הן אני אנחנו לנו לי לך אם או גם כל לא כן איזה איזו אילו היה היו יהיה עד אצל בין רק עוד כבר מול לפי תן תגיד אפשר צריך צריכים כדאי'.split(' '));
