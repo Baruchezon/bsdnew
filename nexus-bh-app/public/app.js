@@ -1,6 +1,6 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 08.12.2026 | 08:30';
+const VERSION = 'גרסה: 08.12.2026 | 09:15';
 const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,7 +58,7 @@ async function boot() {
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   if (isAdmin()) $('#side').insertAdjacentHTML('beforeend', '');
-  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i>🔑</i>משתמשים</a>');
+  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i><svg class="ni"><use href="#i-users"/></svg></i>משתמשים</a>');
   await load();
   window.addEventListener('hashchange', route);
   route();
@@ -105,27 +105,86 @@ function docRow(i) {
 }
 
 /* ---------- views ---------- */
+const SV = (k) => `<svg><use href="#i-${k}"/></svg>`;
+const HE_DAYS = ['א\'', 'ב\'', 'ג\'', 'ד\'', 'ה\'', 'ו\'', 'ש\''];
+function chanceW(s) { s = String(s || ''); return /נמוך מאוד/.test(s) ? 15 : /בינוני-גבוה|בינוני גבוה/.test(s) ? 65 : /נמוך-בינוני/.test(s) ? 40 : /גבוה/.test(s) ? 85 : /בינוני/.test(s) ? 50 : /נמוך/.test(s) ? 25 : 0; }
+const LVC = { red: 'var(--db-red)', orange: 'var(--db-org)', blue: 'var(--db-blue)', green: 'var(--db-grn)' };
 function vHome() {
+  const now = new Date(), hr = now.getHours();
+  const hi = hr < 12 ? 'בוקר טוב' : hr < 17 ? 'צהריים טובים' : hr < 21 ? 'ערב טוב' : 'לילה טוב';
   const up = upcomingMeetings()[0];
   const al = activeAlerts();
-  const tasks = byType('task').filter((t) => D(t).status !== 'הושלם');
+  const open = byType('task').filter((t) => D(t).status !== 'הושלם');
   const kp = (byKey('set-kpis') && D(byKey('set-kpis')).kpis) || [];
-  const recentDocs = sortDate(byType('document').slice()).slice(0, 6);
-  let h = `<h1>שלום ${esc(S.me.name.split(' ')[0])} 👋</h1><p class="muted">כל מה שקורה בפרויקט הביוצ'אר והטריגנרציה, במקום אחד.</p>
-  <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: למשל ‏מה צבי כהן רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>`;
+  const sync = byKey('set-sync') && D(byKey('set-sync')).last;
+  const docs = byType('document');
+  const pos = byKey('c-positions'); const gaps = pos ? (D(pos).rows || []).filter((r) => r._hl).length : 0;
+  const tiles = [
+    ['ask', 'chat', 'שאל את NEXUS', 'תשובה מהחומר', 1], ['+document', 'file', '＋ מסמך', 'הוספה לספרייה'], ['+task', 'check', '＋ משימה', open.length + ' פתוחות'],
+    ['+meeting', 'clock', '＋ פגישה', 'עם דף הכנה'], ['calendar', 'cal', 'יומן', now.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })],
+    ['library', 'lib', 'ספריית מסמכים', docs.length + ' מקוטלגים'], ['zvi', 'hand', 'חדר המו"מ · צבי', gaps ? gaps + ' פערים פתוחים' : 'עמדות הצדדים', 1],
+    ['calc', 'calc', 'מחשבון "מה אם"', 'דמי קליטה, אחוזים'], ['compare', 'scale', 'השוואות', byType('comparison').length + ' טבלאות'],
+    isAdmin() ? ['users', 'users', 'משתמשים', 'הזמנה במייל'] : ['alerts', 'bell', 'התראות', al.length + ' פתוחות']];
+  let h = `<div class="db-hello"><h1>${hi} ${esc(S.me.name.split(' ')[0])}</h1><span class="db-d">${now.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+    ${sync ? `<span class="db-sync">● עודכן ${new Date(sync).toLocaleDateString('he-IL') === now.toLocaleDateString('he-IL') ? 'היום' : new Date(sync).toLocaleDateString('he-IL')} ${new Date(sync).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</div>
+  <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: מה צבי רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>
+  <div class="db-tiles">${tiles.map(([r, k, t, s, g]) => `<a class="db-tile${g ? ' g' : ''}" href="#" onclick="event.preventDefault();${r[0] === '+' ? `openAdd('${r.slice(1)}')` : `location.hash='${r}'`}"><span class="db-ic">${SV(k)}</span><b>${t}</b><small>${esc(s)}</small></a>`).join('')}</div>`;
   if (up) {
-    const d = D(up), n = daysTo(d.date);
-    h += `<div class="hero" style="margin-bottom:16px"><div><div class="count">${n === 0 ? 'היום' : n}</div><div>${n === 0 ? '' : 'ימים'}</div></div>
-    <div class="sp"><h2>הפגישה הבאה: ${esc(d.title)}</h2><div class="meta">${fmtD(d.date)} · ${esc(d.time || '')} · ${esc(d.place || '')}</div>
-    <div class="meta">${esc((d.prep && d.prep.goal) || '')}</div></div><a class="btn gold" href="#meeting/${up.id}">לדף ההכנה ←</a></div>`;
+    const d = D(up), n = daysTo(d.date), p = d.prep || {};
+    const md = parseDate(d.date);
+    const pre = byType('task').filter((t) => { const dd = parseDate(D(t).due); return dd && dd <= md && (md - dd) / 864e5 <= 14; });
+    const preOpen = pre.filter((t) => D(t).status !== 'הושלם').length;
+    const prepParts = ['goal', 'open_with', 'offer', 'redlines', 'dont_say', 'questions', 'our_cards', 'their_cards', 'bring', 'after', 'chances'];
+    const filled = prepParts.filter((k) => p[k] && (!Array.isArray(p[k]) || p[k].length)).length;
+    const prepPct = Math.round((filled / prepParts.length) * 70 + (pre.length ? (1 - preOpen / pre.length) * 30 : 30));
+    const cs = p.chances ? String(p.chances.score || '').split(/[·:]/)[0].trim() : '';
+    h += `<div class="db-meet"><div class="db-cd"><b>${n === 0 ? 'היום' : n}</b><div>${n === 0 ? '' : n === 1 ? 'יום לפגישה' : 'ימים לפגישה'}</div></div>
+    <div class="db-mi"><h2>${esc(d.title)}</h2><div class="db-m">יום ${HE_DAYS[md.getDay()]} ${fmtD(d.date)} · ${esc(d.time || '')} · ${esc(d.place || '')}</div>
+    <div class="db-bars"><div>הכנה מוכנה: ${prepPct}%<span class="db-t"><i style="width:${prepPct}%"></i></span></div>
+    ${cs ? `<div>סיכויים: ${esc(cs)}<span class="db-t"><i style="width:${chanceW(cs)}%"></i></span></div>` : ''}
+    <div>${preOpen ? preOpen + ' משימות פתוחות לפני הפגישה' : 'כל המשימות לפני הפגישה בוצעו'}<span class="db-t"><i style="width:${pre.length ? Math.round(100 * (1 - preOpen / pre.length)) : 100}%;background:${preOpen ? '#ff9f5a' : '#5fd39a'}"></i></span></div></div></div>
+    <a class="db-go" href="#meeting/${up.id}">לדף ההכנה ←</a></div>`;
   }
-  h += `<div class="grid g4">${kp.map((k) => `<div class="card kpi"><span>${esc(k.label)}</span><b>${esc(k.value)}</b><span>${esc(k.note || '')}</span></div>`).join('')}</div>`;
-  h += `<div class="grid g2" style="margin-top:16px"><div class="card"><h3>⚠ התראות פתוחות <span class="sp"></span><a href="#alerts" class="muted" style="font-size:.85rem">הכול ←</a></h3>
-  ${al.slice(0, 5).map(alertHtml).join('') || '<div class="empty">אין התראות פתוחות</div>'}</div>
-  <div class="card"><h3>✓ משימות פתוחות <span class="sp"></span><a href="#tasks" class="muted" style="font-size:.85rem">הכול ←</a></h3>${tasks.slice(0, 8).map(taskHtml).join('') || '<div class="empty">אין משימות פתוחות</div>'}</div></div>`;
-  h += `<div class="grid g2" style="margin-top:16px"><div class="card"><h3>▤ מסמכים אחרונים</h3><div class="list">${recentDocs.map((i) => `<div class="row" style="cursor:pointer" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(D(i).date)}</div><div class="body"><b>${esc(D(i).title)} ${intBadge(i)}</b><span class="tag">${esc(D(i).category)}</span></div></div>`).join('')}</div></div>
-  <div class="card"><h3>↻ פעילות אחרונה במערכת</h3><div class="list">${S.act.slice(0, 10).map((a) => `<div class="row"><div class="date">${new Date(a.at).toLocaleDateString('he-IL')}</div><div class="body"><b>${esc(a.who)}</b>${esc(a.what)}</div></div>`).join('') || '<div class="empty">עוד אין פעילות</div>'}</div></div></div>`;
+  const kst = (k) => { const t = (k.note || '') + ' ' + (k.status || ''); return k.state || (/פג|פגה|התוקף פג/.test(t) ? 'r' : /דיבר|לא סגור|להחלטה|בפנייה|הכסף מגיע/.test(t) ? 'o' : 'g'); };
+  const KST = { g: 'תקין', o: 'להחלטה', r: 'פג תוקף' };
+  h += `<div class="db-kpis">${kp.map((k) => { const st = kst(k); return `<div class="db-kpi ${st}"><span class="db-st ${st}">${esc(k.badge || KST[st])}</span><span>${esc(k.label)}</span><b>${esc(k.value)}</b><small>${esc(k.note || '')}</small></div>`; }).join('')}</div>`;
+  const stg = byKey('set-stages');
+  if (stg) h += `<div class="card db-card"><h3>התקדמות העסקה<span class="sp"></span>${isAdmin() ? '<a href="#" onclick="event.preventDefault();editStages()">עדכון</a> · ' : ''}<a href="#zvi">לחדר המו"מ ←</a></h3>
+    <div class="db-stages">${(D(stg).stages || []).map((x) => `<div class="db-stg"><b>${esc(x.name)}</b><span class="db-p"><i style="width:${+x.pct || 0}%;background:${LVC[x.level] || LVC.orange}"></i></span><small>${esc(x.note || '')}</small></div>`).join('')}</div></div>`;
+  // week
+  const start = new Date(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 8);
+  const ev = [];
+  byType('meeting').forEach((m) => { const dd = parseDate(D(m).date); if (dd && dd >= start && dd < end) ev.push({ d: dd, k: 'm', i: m }); });
+  open.forEach((t) => { const dd = parseDate(D(t).due); if (dd && dd < end) ev.push({ d: dd < start ? start : dd, k: 't', i: t, late: dd < start }); });
+  ev.sort((x, y) => x.d - y.d || (x.k === 'm' ? -1 : 1));
+  let wk = '', last = '';
+  ev.forEach((e) => {
+    const key = e.d.toDateString();
+    if (key !== last) { last = key; wk += `<div class="db-day">${e.d.getTime() === start.getTime() ? 'היום · ' : ''}${HE_DAYS[e.d.getDay()]}' ${e.d.getDate()}.${e.d.getMonth() + 1}</div>`.replace("''", "'"); }
+    const d = D(e.i);
+    wk += e.k === 'm' ? `<a class="db-it" href="#meeting/${e.i.id}"><span class="db-dot" style="background:var(--navy)"></span><b>${esc(d.time ? d.time.split(/[–-]/)[0] + ' ' : '')}${esc(d.title)}</b><span class="db-w">פגישה</span></a>`
+      : `<div class="db-it"><input type="checkbox" class="db-chk" title="בוצע" onchange="toggleTask(${e.i.id})"><span class="db-dot" style="background:${e.late ? 'var(--db-red)' : 'var(--db-org)'}"></span><span>${esc(d.title)}${e.late ? ' <span class="db-late">באיחור</span>' : ''}</span><span class="db-w">${esc((d.owner || '').split(' ')[0])}${d.status === 'בטיפול' ? ' · בטיפול' : ''}</span></div>`;
+  });
+  const recent = sortDate(docs.slice()).slice(0, 5);
+  h += `<div class="db-grid"><div class="db-col">
+    <div class="card db-card"><h3>השבוע שלי<span class="sp"></span><a href="#calendar">ליומן ←</a></h3>${wk || '<div class="empty">אין פגישות או משימות לשבוע הקרוב</div>'}</div>
+    <div class="card db-card"><h3>התראות דחופות<span class="sp"></span><a href="#alerts">כל ה-${al.length} ←</a></h3>${al.slice(0, 4).map((x) => `<a class="db-it" href="#alerts"><span class="db-dot" style="background:${LVC[D(x).level] || LVC.blue}"></span><span>${esc(D(x).title)}</span><span class="db-w">${{ red: 'אדום', orange: 'כתום', blue: 'כחול' }[D(x).level] || ''}</span></a>`).join('') || '<div class="empty">אין התראות פתוחות</div>'}</div>
+  </div><div class="db-col">
+    <div class="card db-card"><h3>מסמכים אחרונים<span class="sp"></span><a href="#library">לספרייה ←</a></h3>${recent.map((i) => { const d = D(i); return `<a class="db-doc" href="#doc/${i.id}"><span class="db-ti">${SV('doc')}</span><span><b>${esc(d.title)} ${intBadge(i)}</b><small>${esc((d.author || d.from || '').split(',')[0])} · ${fmtD(d.date)}</small>${d.doc_type ? `<span class="db-tag">${esc(d.doc_type)}</span>` : ''}</span></a>`; }).join('')}</div>
+    <div class="card db-card"><h3>פעילות אחרונה</h3>${S.act.slice(0, 6).map((x) => `<div class="db-act"><b>${esc(x.who)}</b> ${esc(x.what)}<small>${new Date(x.at).toLocaleDateString('he-IL') === now.toLocaleDateString('he-IL') ? 'היום ' + new Date(x.at).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : new Date(x.at).toLocaleDateString('he-IL')}</small></div>`).join('') || '<div class="empty">עוד אין פעילות</div>'}</div>
+  </div></div>`;
   return h;
+}
+async function editStages() {
+  const it = byKey('set-stages'); if (!it) return; const st = JSON.parse(JSON.stringify(D(it).stages || []));
+  $('#modalBox').innerHTML = `<h2>עדכון התקדמות העסקה</h2>${st.map((x, k) => `<div class="db-ed"><b>${esc(x.name)}</b><input type="range" min="0" max="100" step="5" value="${+x.pct || 0}" id="sp${k}" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>${+x.pct || 0}%</span>
+    <select id="sl${k}">${[['green', 'ירוק – מתקדם'], ['orange', 'כתום – פתוח'], ['red', 'אדום – תקוע']].map(([v, l]) => `<option value="${v}" ${x.level === v ? 'selected' : ''}>${l}</option>`).join('')}</select><input id="sn${k}" value="${esc(x.note || '')}" placeholder="הערה קצרה"></div>`).join('')}
+    <div class="flex" style="margin-top:12px"><button class="btn gold" onclick="saveStages()">שמירה</button><button class="btn ghost" onclick="closeModal()">ביטול</button></div>`;
+  $('#modal').classList.remove('hidden');
+}
+async function saveStages() {
+  const it = byKey('set-stages'); const st = (D(it).stages || []).map((x, k) => ({ ...x, pct: +$('#sp' + k).value, level: $('#sl' + k).value, note: $('#sn' + k).value }));
+  closeModal(); await save(it.id, { stages: st }); toast('נשמר');
 }
 
 function vAlerts() {
