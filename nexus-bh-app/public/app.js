@@ -1,12 +1,12 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 08.12.2026 | 09:15';
+const VERSION = 'גרסה: 08.12.2026 | 11:30';
 const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
 const isAdmin = () => S.me && S.me.role === 'admin';
-const byType = (t) => S.items.filter((i) => i.type === t);
+const byType = (t, all) => S.items.filter((i) => i.type === t && (all || !(i.data && i.data.archived)));
 const get = (id) => S.items.find((i) => i.id === +id);
 const byKey = (k) => S.items.find((i) => i.ext_key === k);
 const D = (i) => i.data || {};
@@ -67,12 +67,12 @@ async function boot() {
 /* ---------- router ---------- */
 const ROUTES = {
   home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
-  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, ask: vAsk, calendar: vCalendar,
+  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, ask: vAsk, calendar: vCalendar, task: vTask,
 };
 function route() {
   const [r, id] = (location.hash.slice(1) || 'home').split('/');
   const fn = ROUTES[r] || vHome;
-  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.r === r || (r === 'doc' && a.dataset.r === 'library') || (r === 'meeting' && a.dataset.r === 'meetings') || (r === 'cmp' && a.dataset.r === 'compare')));
+  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.r === r || (r === 'doc' && a.dataset.r === 'library') || (r === 'meeting' && a.dataset.r === 'meetings') || (r === 'task' && a.dataset.r === 'tasks') || (r === 'cmp' && a.dataset.r === 'compare')));
   $('#side').classList.remove('open');
   const ac = activeAlerts().filter((a) => D(a).level === 'red').length;
   $('#alertCount').textContent = ac ? ac : '';
@@ -120,7 +120,7 @@ function vHome() {
   const docs = byType('document');
   const pos = byKey('c-positions'); const gaps = pos ? (D(pos).rows || []).filter((r) => r._hl).length : 0;
   const tiles = [
-    ['ask', 'chat', 'שאל את NEXUS', 'תשובה מהחומר', 1], ['+document', 'file', '＋ מסמך', 'הוספה לספרייה'], ['+task', 'check', '＋ משימה', open.length + ' פתוחות'],
+    ['ask', 'chat', 'שאל את NEXUS', 'תשובה מהחומר', 1], ['!sync', 'refresh', 'עדכון קבצים', syncLabel()], ['tasks', 'check', 'משימות', open.length + ' פתוחות'],
     ['+meeting', 'clock', '＋ פגישה', 'עם דף הכנה'], ['calendar', 'cal', 'יומן', now.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })],
     ['library', 'lib', 'ספריית מסמכים', docs.length + ' מקוטלגים'], ['zvi', 'hand', 'חדר המו"מ · צבי', gaps ? gaps + ' פערים פתוחים' : 'עמדות הצדדים', 1],
     ['calc', 'calc', 'מחשבון "מה אם"', 'דמי קליטה, אחוזים'], ['compare', 'scale', 'השוואות', byType('comparison').length + ' טבלאות'],
@@ -128,7 +128,7 @@ function vHome() {
   let h = `<div class="db-hello"><h1>${hi} ${esc(S.me.name.split(' ')[0])}</h1><span class="db-d">${now.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
     ${sync ? `<span class="db-sync">● עודכן ${new Date(sync).toLocaleDateString('he-IL') === now.toLocaleDateString('he-IL') ? 'היום' : new Date(sync).toLocaleDateString('he-IL')} ${new Date(sync).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</div>
   <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: מה צבי רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>
-  <div class="db-tiles">${tiles.map(([r, k, t, s, g]) => `<a class="db-tile${g ? ' g' : ''}" href="#" onclick="event.preventDefault();${r[0] === '+' ? `openAdd('${r.slice(1)}')` : `location.hash='${r}'`}"><span class="db-ic">${SV(k)}</span><b>${t}</b><small>${esc(s)}</small></a>`).join('')}</div>`;
+  <div class="db-tiles">${tiles.map(([r, k, t, s, g]) => `<a class="db-tile${g ? ' g' : ''}" href="#" onclick="event.preventDefault();${r[0] === '+' ? `openAdd('${r.slice(1)}')` : r[0] === '!' ? 'requestSync()' : `location.hash='${r}'`}"><span class="db-ic">${SV(k)}</span><b>${t}</b><small>${esc(s)}</small></a>`).join('')}</div>`;
   if (up) {
     const d = D(up), n = daysTo(d.date), p = d.prep || {};
     const md = parseDate(d.date);
@@ -187,6 +187,82 @@ async function saveStages() {
   closeModal(); await save(it.id, { stages: st }); toast('נשמר');
 }
 
+function syncLabel() {
+  const rq = byKey('set-sync-req'), sy = byKey('set-sync');
+  const last = sy && D(sy).last ? new Date(D(sy).last) : null;
+  if (rq && D(rq).status === 'ממתין' && (!last || new Date(D(rq).requested_at) > last)) return 'ממתין לעדכון…';
+  return last ? 'עודכן ' + (last.toDateString() === new Date().toDateString() ? 'היום ' : last.toLocaleDateString('he-IL') + ' ') + last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : 'לחצו לעדכון';
+}
+async function requestSync() {
+  if (!confirm('לבדוק עכשיו קבצים חדשים בדרייב, מיילים חדשים ופגישות ביומן, ולעדכן את NEXUS BH?')) return;
+  await api('/api/sync-request', { method: 'POST' }); await load(); route();
+  toast('הבקשה נקלטה. העדכון ייכנס תוך שעה לכל היותר.');
+}
+
+/* ---------- tasks ---------- */
+S.tTab = 'open'; S.tOwner = 'הכול'; S.tWhen = 'הכול';
+let USERS = null;
+async function loadUsers() { if (!USERS) { try { USERS = await api('/api/users'); } catch (e) { USERS = []; } } return USERS; }
+function ownerOptions(cur) {
+  const names = [...new Set([...(USERS || []), 'ברוך איזון', 'איתן בר הדס', 'אסף בר הדס', ...byType('task', 1).map((t) => D(t).owner).filter(Boolean)])];
+  return names.map((n) => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+}
+function vTasks(tab) {
+  if (tab) S.tTab = tab;
+  const all = byType('task', 1);
+  const arch = all.filter((t) => D(t).archived);
+  const live = all.filter((t) => !D(t).archived);
+  const now = new Date(); now.setHours(0, 0, 0, 0); const wk = new Date(now); wk.setDate(wk.getDate() + 7);
+  let list = S.tTab === 'archive' ? arch : S.tTab === 'done' ? live.filter((t) => D(t).status === 'הושלם') : live.filter((t) => D(t).status !== 'הושלם');
+  if (S.tOwner !== 'הכול') list = list.filter((t) => D(t).owner === S.tOwner);
+  if (S.tWhen === 'late') list = list.filter((t) => { const d = parseDate(D(t).due); return d && d < now; });
+  if (S.tWhen === 'week') list = list.filter((t) => { const d = parseDate(D(t).due); return d && d < wk; });
+  list.sort((a, b) => (parseDate(D(a).due) || 9e15) - (parseDate(D(b).due) || 9e15));
+  const owners = [...new Set(live.map((t) => D(t).owner).filter(Boolean))];
+  const cnt = { open: live.filter((t) => D(t).status !== 'הושלם').length, done: live.filter((t) => D(t).status === 'הושלם').length, archive: arch.length, q: byType('question').filter((x) => D(x).status !== 'נסגר').length };
+  const tabs = [['open', 'פתוחות'], ['done', 'הושלמו'], ['q', 'שאלות פתוחות']].concat(isAdmin() ? [['archive', 'ארכיון']] : []);
+  let h = `<div class="flex"><h1>משימות</h1><span class="sp"></span><button class="btn gold" onclick="openAdd('task')">＋ משימה חדשה</button></div>
+  <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${S.tTab === k ? 'on' : ''}" onclick="location.hash='tasks/${k}'">${l}<b>${cnt[k]}</b></button>`).join('')}</div>`;
+  if (S.tTab === 'q') {
+    const qs = byType('question');
+    return h + `<div class="card"><div class="flex"><h3 style="margin:0">שאלות פתוחות שצריך לסגור</h3><span class="sp"></span><button class="btn ghost sm" onclick="openAdd('question')">＋ שאלה</button></div>${qs.map((x) => `<div class="task ${D(x).status === 'נסגר' ? 'done' : ''}"><input type="checkbox" ${D(x).status === 'נסגר' ? 'checked' : ''} onchange="toggleQ(${x.id})"><div><div class="t">${esc(D(x).title)} ${intBadge(x)}</div><div class="muted">${esc(D(x).area || '')}${D(x).context ? ' · ' + nl(D(x).context) : ''}</div></div></div>`).join('')}</div>`;
+  }
+  h += `<div class="selrow"><select onchange="S.tOwner=this.value;route()"><option value="הכול">אחראי: כולם</option>${owners.map((o) => `<option ${S.tOwner === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+  <select onchange="S.tWhen=this.value;route()">${[['הכול', 'מועד: הכול'], ['week', 'השבוע'], ['late', 'באיחור']].map(([v, l]) => `<option value="${v}" ${S.tWhen === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <p class="muted">${list.length} משימות · לחיצה על משימה פותחת את כל הפרטים</p>
+  <div class="card tlist">${list.map((t) => { const d = D(t), n = daysTo(d.due), done = d.status === 'הושלם';
+    return `<div class="trow ${done ? 'done' : ''}" onclick="location.hash='task/${t.id}'">${S.tTab === 'archive' ? '' : `<input type="checkbox" ${done ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" title="בוצע">`}
+      <div class="sp"><div class="t">${esc(d.title)} ${intBadge(t)}</div><div class="muted">${d.source ? 'מקור: ' + esc(d.source) : ''}</div></div>
+      <span class="towner">${esc(d.owner || '—')}</span><span class="tdue ${!done && n < 0 ? 'neg' : ''}">${d.due ? (n < 0 && !done ? 'באיחור · ' : '') + fmtD(d.due) : '—'}</span>
+      <span class="tag ${done ? 'green' : d.status === 'בטיפול' ? 'orange' : 'gray'}">${esc(S.tTab === 'archive' ? 'בארכיון' : d.status || 'פתוח')}</span><span class="tgo">←</span></div>`; }).join('') || '<div class="empty">אין משימות ברשימה הזו</div>'}</div>`;
+  return h;
+}
+function vTask(id) {
+  const t = get(id); if (!t || t.type !== 'task') return '<div class="empty">המשימה לא נמצאה</div>';
+  const d = D(t), n = daysTo(d.due), arch = !!d.archived;
+  return `<a href="#tasks" class="muted">→ חזרה למשימות</a><div class="card" style="margin-top:8px">
+  <div class="flex"><h1 style="margin:0">${esc(d.title)} ${intBadge(t)}</h1><span class="sp"></span>${arch ? '<span class="tag red">בארכיון</span>' : ''}</div>
+  <div class="catalog" style="margin-top:12px"><div><span>אחראי לטיפול</span><b><select id="tkOwner" ${arch ? 'disabled' : ''}>${ownerOptions(d.owner)}</select></b></div>
+  <div><span>מצב</span><b><select id="tkStatus" ${arch ? 'disabled' : ''}>${['פתוח', 'בטיפול', 'הושלם'].map((s) => `<option ${(d.status || 'פתוח') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></b></div>
+  <div><span>עד מתי</span><b><input type="date" id="tkDue" value="${esc(d.due || '')}" ${arch ? 'disabled' : ''}>${d.due && n < 0 && d.status !== 'הושלם' ? ' <span class="neg">באיחור</span>' : ''}</b></div>
+  <div style="grid-column:1/-1"><span>מה צריך לעשות</span><b><input id="tkTitle" value="${esc(d.title)}" ${arch ? 'disabled' : ''} style="width:100%"></b></div>
+  <div style="grid-column:1/-1"><span>הערות</span><b><textarea id="tkNote" rows="3" style="width:100%" ${arch ? 'disabled' : ''}>${esc(d.note || '')}</textarea></b></div>
+  ${d.source ? `<div style="grid-column:1/-1"><span>מקור</span><b>${esc(d.source)}${d.ref ? refLink(d.ref) : ''}</b></div>` : ''}
+  <div><span>נוצרה</span><b>${new Date(t.created_at).toLocaleDateString('he-IL')} · ${esc(t.created_by || '')}</b></div><div><span>עודכנה</span><b>${new Date(t.updated_at).toLocaleString('he-IL')}</b></div></div>
+  <div class="flex" style="margin-top:12px">${arch ? (isAdmin() ? `<button class="btn" onclick="restoreTask(${t.id})">שחזור מהארכיון</button><button class="btn ghost" style="color:var(--db-red)" onclick="purgeTask(${t.id})">מחיקה לצמיתות</button>` : '')
+    : `<button class="btn gold" onclick="saveTask(${t.id})">שמירה</button>${d.status !== 'הושלם' ? `<button class="btn" onclick="saveTask(${t.id},'הושלם')">✓ סימון כבוצע</button>` : ''}${isAdmin() ? `<span class="sp"></span><button class="btn ghost" onclick="archiveTask(${t.id})">מחיקה (העברה לארכיון)</button>` : ''}`}</div>
+  ${commentsBox(t)}</div>`;
+}
+vTask.after = async (id) => { loadComments(id); if (!USERS) { await loadUsers(); const el = $('#tkOwner'); if (el) el.innerHTML = ownerOptions(D(get(id)).owner); } };
+async function saveTask(id, st) {
+  const prev = D(get(id)).owner;
+  const data = { title: $('#tkTitle').value.trim(), owner: $('#tkOwner').value, status: st || $('#tkStatus').value, due: $('#tkDue').value, note: $('#tkNote').value };
+  await save(id, data); toast(prev !== data.owner ? 'הועבר לטיפול ' + data.owner : 'נשמר');
+}
+async function archiveTask(id) { if (!confirm('להעביר את המשימה לארכיון? אפשר לשחזר אותה משם.')) return; await save(id, { archived: true, archived_at: new Date().toISOString() }); location.hash = 'tasks'; toast('הועבר לארכיון'); }
+async function restoreTask(id) { await save(id, { archived: false }); toast('שוחזר'); }
+async function purgeTask(id) { if (!confirm('למחוק לצמיתות? אי אפשר יהיה לשחזר.')) return; await api('/api/items/' + id, { method: 'DELETE' }); await load(); location.hash = 'tasks/archive'; toast('נמחק לצמיתות'); }
+
 function vAlerts() {
   const all = byType('alert').slice().sort((a, b) => (D(a).status === 'טופל') - (D(b).status === 'טופל') || lvl(D(a).level) - lvl(D(b).level));
   return `<h1>התראות</h1><p class="muted">אדום = דחוף או סיכון כספי · כתום = חשוב לטפל לפני הפגישה הבאה · כחול = לידיעה ולבדיקה</p>${all.map(alertHtml).join('') || '<div class="empty">אין התראות</div>'}`;
@@ -200,21 +276,36 @@ function vLibrary() {
   const q = S.libQ.trim();
   let f = docs.filter((d) => { const x = D(d); return (S.libCat === 'הכול' || x.category === S.libCat) && (S.libDir === 'הכול' || x.direction === S.libDir)
     && (S.libTopic === 'הכול' || (x.topics || []).includes(S.libTopic)) && (S.libOrg === 'הכול' || x.org === S.libOrg) && (S.libType === 'הכול' || x.doc_type === S.libType); });
-  if (q) { const terms = qTerms(q); f = f.filter((d) => terms.every((t) => norm(JSON.stringify(D(d))).includes(t))); }
-  if (S.libSort === 'date') sortDate(f); else f.sort((a, b) => String(D(a).title).localeCompare(String(D(b).title), 'he'));
+  const SR = q && S.sr && S.sr.q === q ? S.sr : null;
+  if (q) { if (SR) { const m = new Map(SR.results.map((r, k) => [r.id, k])); f = f.filter((d) => m.has(d.id)); f.sort((x, y) => m.get(x.id) - m.get(y.id)); } else f = []; }
+  if (!q) { if (S.libSort === 'date') sortDate(f); else f.sort((a, b) => String(D(a).title).localeCompare(String(D(b).title), 'he')); }
   const sel = (key, label, m) => `<select onchange="S.${key}=this.value;route()"><option value="הכול">${label}: הכול</option>${Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<option ${S[key] === k ? 'selected' : ''} value="${esc(k)}">${esc(k)} (${n})</option>`).join('')}</select>`;
   const anyF = S.libCat !== 'הכול' || S.libDir !== 'הכול' || S.libTopic !== 'הכול' || S.libOrg !== 'הכול' || S.libType !== 'הכול' || q;
   return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים ומיילים, מקוטלגים לפי סוג, נושא, מי כתב, למי ולמה. לחיצה על מסמך פותחת אותו בפורמט קבוע.</p>
-  <div class="flex"><input class="search" placeholder="חיפוש חופשי: מילה, שם, מספר..." value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
+  <div class="flex"><input class="search" placeholder='חיפוש בכל הטקסט של כל המסמכים: מילה, שם, מספר, או צירוף מדויק במירכאות "דמי קליטה"' value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
   ${anyF ? `<button class="btn ghost sm" onclick="S.libCat=S.libDir=S.libTopic=S.libOrg=S.libType='הכול';S.libQ='';route()">ניקוי סינון</button>` : ''}</div>
   <div class="chips">${['הכול', ...order.filter((c) => cats[c])].map((c) => `<button class="chip ${S.libCat === c ? 'on' : ''}" onclick="S.libCat='${esc(c)}';route()">${esc(c)}<b>${c === 'הכול' ? docs.length : cats[c]}</b></button>`).join('')}</div>
   <div class="selrow">${sel('libTopic', 'נושא', topics)}${sel('libOrg', 'מי הכין', orgs)}${sel('libType', 'סוג מסמך', types)}
   <select onchange="S.libDir=this.value;route()">${[['הכול', 'כיוון: הכול'], ['נשלח', 'שלחנו'], ['התקבל', 'קיבלנו'], ['פנימי', 'פנימי']].map(([v, l]) => `<option value="${v}" ${S.libDir === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <select onchange="S.libSort=this.value;route()"><option value="date" ${S.libSort === 'date' ? 'selected' : ''}>מיון: לפי תאריך</option><option value="abc" ${S.libSort === 'abc' ? 'selected' : ''}>מיון: לפי שם</option></select></div>
-  <p class="muted">${f.length} תוצאות</p>
-  ${f.map(docRow).join('') || '<div class="empty">לא נמצאו מסמכים</div>'}`;
+  <p class="muted">${q ? (SR ? `${f.length} מסמכים נמצאו עבור "${esc(q)}" – החיפוש עבר על הטקסט המלא של כל מסמך` : 'מחפש בכל המסמכים…') : f.length + ' מסמכים'}</p>
+  ${q ? (SR ? f.map((i) => searchRow(i, SR)).join('') : '') : f.map(docRow).join('')}${(q && SR && !f.length) || (!q && !f.length) ? '<div class="empty">לא נמצאו מסמכים. נסו מילה אחרת או פחות מילים.</div>' : ''}`;
 }
 
+function searchRow(i, SR) {
+  const r = SR.results.find((x) => x.id === i.id) || { snippets: [] }; const d = D(i);
+  const hl2 = (t) => { let h = esc(t); (SR.needles || []).forEach((n) => { if (n.length > 1) h = h.split(esc(n)).join('<mark>' + esc(n) + '</mark>'); }); return h; };
+  return `<div class="card click doc-row" onclick="location.hash='doc/${i.id}'" style="margin-bottom:10px"><div class="flex"><b>${esc(d.title)} ${intBadge(i)}</b><span class="sp"></span><span class="muted">${fmtD(d.date)}</span></div>
+  <div style="font-size:.85rem">${d.author ? '✍ ' + esc(d.author) : ''}${d.doc_type ? ' · ' + esc(d.doc_type) : ''}</div>
+  ${r.snippets.map((s) => `<div class="snip">${hl2(s)}</div>`).join('')}</div>`;
+}
+let _srT = 0;
+vLibrary.after = async () => {
+  const q = S.libQ.trim(); if (!q || (S.sr && S.sr.q === q)) return;
+  const my = ++_srT; const r = await api('/api/search?q=' + encodeURIComponent(q)); if (my !== _srT || S.libQ.trim() !== q) return;
+  S.sr = r; const s = document.querySelector('.search'); const pos = s ? s.selectionStart : 0; route(); const s2 = document.querySelector('.search'); if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
+};
+const driveId = (d) => d.drive_id || ((String(d.url || '').match(/\/d\/([\w-]{20,})/) || [])[1]) || '';
 function vDoc(id) {
   const i = get(id); if (!i) return '<div class="empty">המסמך לא נמצא</div>';
   const d = D(i);
@@ -223,8 +314,11 @@ function vDoc(id) {
   <div class="card" style="margin-top:8px"><div class="doc-head"><div><h1>${esc(d.title)} ${intBadge(i)}</h1>
   <span class="tag">${esc(d.category)}</span>${d.direction ? `<span class="tag gray">${esc(d.direction)}</span>` : ''}<span class="tag gray">${fmtD(d.date)}</span>
   ${d.from ? `<span class="tag gray">מאת: ${esc(d.from)}</span>` : ''}${d.to ? `<span class="tag gray">אל: ${esc(d.to)}</span>` : ''}</div>
-  <div class="flex">${d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">פתיחת המקור ↗</a>` : ''}${d.mail ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל של ברוך ↗</a>` : ''}
-  ${isAdmin() ? `<button class="btn ghost sm" onclick="editItem(${i.id})">עריכה</button>` : ''}</div></div>
+  <div class="flex docbtns">${driveId(d) ? `<button class="btn" onclick="togglePreview('${driveId(d)}')">👁 צפייה במסמך</button><a class="btn ghost" href="https://drive.google.com/uc?export=download&id=${driveId(d)}" target="_blank" rel="noopener">⬇ הורדת הקובץ המקורי</a>` : d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">פתיחת המקור ↗</a>` : ''}
+  ${d.mail && isAdmin() ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל ↗</a>` : ''}
+  <button class="btn ghost" onclick="printDoc(${i.id})">🖨 הדפסה</button><button class="btn ghost" onclick="pdfDoc(${i.id})">📄 הורדה כ-PDF</button>
+  ${isAdmin() ? `<button class="btn ghost" onclick="editItem(${i.id})">✎ עריכה</button>` : ''}</div></div>
+  <div id="pv"></div>
   <div class="catalog"><div><span>סוג מסמך</span><b>${esc(d.doc_type || '—')}</b></div><div><span>מי כתב</span><b>${esc(d.author || d.from || '—')}</b></div><div><span>גוף</span><b>${esc(d.org || '—')}</b></div>
   <div><span>אל מי</span><b>${esc(d.recipients || d.to || '—')}</b></div><div><span>תאריך</span><b>${fmtD(d.date)}</b></div><div><span>נושאים</span><b>${esc((d.topics || []).join(' · ') || '—')}</b></div>
   <div style="grid-column:1/-1"><span>מה הייתה הכוונה / המטרה</span><b>${esc(d.purpose || '—')}</b></div></div>
@@ -234,10 +328,46 @@ function vDoc(id) {
   ${d.flags && d.flags.length ? `<div class="sec"><h3>שימו לב</h3><div class="box red">${list(d.flags)}</div></div>` : ''}
   ${d.actions && d.actions.length ? `<div class="sec"><h3>מה עושים עם זה</h3>${list(d.actions)}</div>` : ''}
   ${rel.length ? `<div class="sec"><h3>קשור ל</h3>${rel.map((r) => `<a class="tag" href="${hrefOf(r)}">${esc(D(r).title)}</a>`).join(' ')}</div>` : ''}
+  <div class="sec"><h3 class="click" onclick="toggleFull(${i.id})">📃 הטקסט המלא של המסמך <span class="muted" style="font-size:.8rem">(לחצו לפתיחה)</span></h3><div id="full"></div></div>
   ${d.folder ? `<p class="muted" style="margin-top:14px">מיקום בדרייב: ${esc(d.folder)}</p>` : ''}
   ${commentsBox(i)}</div>`;
 }
 vDoc.after = (id) => loadComments(id);
+function togglePreview(fid) {
+  const el = $('#pv'); if (el.innerHTML) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="pvbox"><iframe src="https://drive.google.com/file/d/${fid}/preview" allow="autoplay" loading="lazy"></iframe><div class="muted" style="margin-top:4px">לא נפתח? צריך להיות מחובר לגוגל עם חשבון שיש לו גישה לתיקייה המשותפת. <a href="https://drive.google.com/file/d/${fid}/view" target="_blank" rel="noopener">פתיחה בחלון חדש ↗</a></div></div>`;
+}
+async function toggleFull(id) {
+  const el = $('#full'); if (el.innerHTML) { el.innerHTML = ''; return; }
+  el.innerHTML = 'טוען…'; const r = await api('/api/items/' + id + '/text');
+  el.innerHTML = r.text ? `<div class="fulltext">${nl(r.text)}</div>` : '<div class="muted">עוד אין טקסט מלא למסמך הזה במערכת (הוא יתווסף בסנכרון הבא).</div>';
+}
+function docPrintHtml(i) {
+  const d = D(i), now = new Date();
+  const L = (arr) => `<ul>${arr.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  return `<div class="pdoc" dir="rtl"><div class="ph"><img src="/logo.webp"><div><b>NEXUS BH · משק בר הדס</b><br><small>גרסה: ${now.toLocaleDateString('he-IL')} | ${now.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</small></div></div>
+  <h1>${esc(d.title)}</h1>
+  <table class="pcat"><tr><td>סוג</td><td>${esc(d.doc_type || '—')}</td><td>תאריך</td><td>${fmtD(d.date)}</td></tr><tr><td>מי כתב</td><td>${esc(d.author || d.from || '—')}</td><td>אל מי</td><td>${esc(d.recipients || d.to || '—')}</td></tr>
+  <tr><td>נושאים</td><td colspan="3">${esc((d.topics || []).join(' · ') || '—')}</td></tr><tr><td>מטרה</td><td colspan="3">${esc(d.purpose || '—')}</td></tr></table>
+  ${d.summary ? `<h2>בקצרה</h2><p>${nl(d.summary)}</p>` : ''}
+  ${d.numbers && d.numbers.length ? `<h2>מספרים מרכזיים</h2><table class="pnum">${d.numbers.map((n) => `<tr><td>${esc(n[0])}</td><td><b>${esc(n[1])}</b></td><td>${esc(n[2] || '')}</td></tr>`).join('')}</table>` : ''}
+  ${d.meaning ? `<h2>מה זה אומר לנו</h2><p>${nl(d.meaning)}</p>` : ''}${d.flags && d.flags.length ? `<h2>שימו לב</h2>${L(d.flags)}` : ''}${d.actions && d.actions.length ? `<h2>מה עושים עם זה</h2>${L(d.actions)}` : ''}
+  <div class="pf">NEXUS BH · מרכז ניהול פרויקט הביוצ'אר · BSD Business Brokers Israel · 077-4446707</div></div>`;
+}
+function printDoc(id) {
+  let el = $('#printArea'); if (!el) { el = document.createElement('div'); el.id = 'printArea'; document.body.appendChild(el); }
+  el.innerHTML = docPrintHtml(get(id)); document.body.classList.add('printing');
+  setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 300);
+}
+function loadScript(src) { return new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+async function pdfDoc(id) {
+  toast('מכין PDF…');
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js');
+  const wrap = document.createElement('div'); wrap.className = 'pdfwrap'; wrap.innerHTML = docPrintHtml(get(id)); document.body.appendChild(wrap);
+  const name = String(D(get(id)).title || 'מסמך').replace(/[\\/:*?"<>|#&']/g, '').slice(0, 80) + '.pdf';
+  try { await html2pdf().set({ margin: [12, 12, 14, 12], filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css', 'legacy'] } }).from(wrap.firstChild).save(); }
+  finally { wrap.remove(); }
+}
 
 function commentsBox(i) {
   return `<div class="comments"><h3>💬 הערות ודיון</h3><div id="cmts">טוען…</div>
@@ -307,14 +437,6 @@ function taskHtml(t) {
 }
 async function toggleTask(id) { const t = get(id); await save(id, { status: D(t).status === 'הושלם' ? 'פתוח' : 'הושלם' }); toast('עודכן'); }
 
-function vTasks() {
-  const ts = byType('task').slice().sort((a, b) => (D(a).status === 'הושלם') - (D(b).status === 'הושלם') || (parseDate(D(a).due) || 9e15) - (parseDate(D(b).due) || 9e15));
-  const owners = [...new Set(ts.map((t) => D(t).owner).filter(Boolean))];
-  const qs = byType('question');
-  return `<div class="flex"><h1>משימות ושאלות פתוחות</h1><span class="sp"></span><button class="btn" onclick="openAdd('task')">＋ משימה</button><button class="btn ghost" onclick="openAdd('question')">＋ שאלה פתוחה</button></div>
-  <div class="grid g2"><div class="card"><h3>משימות</h3>${owners.map((o) => `<h4 style="margin:12px 0 2px;color:var(--navy)">${esc(o)}</h4>${ts.filter((t) => D(t).owner === o).map(taskHtml).join('')}`).join('')}</div>
-  <div class="card"><h3>שאלות פתוחות שצריך לסגור</h3>${qs.map((x) => `<div class="task ${D(x).status === 'נסגר' ? 'done' : ''}"><input type="checkbox" ${D(x).status === 'נסגר' ? 'checked' : ''} onchange="toggleQ(${x.id})"><div><div class="t">${esc(D(x).title)} ${intBadge(x)}</div><div class="muted">${esc(D(x).area || '')}${D(x).context ? ' · ' + nl(D(x).context) : ''}</div></div></div>`).join('')}</div></div>`;
-}
 async function toggleQ(id) { const t = get(id); await save(id, { status: D(t).status === 'נסגר' ? 'פתוח' : 'נסגר' }); }
 
 function cmpTable(c) {
@@ -553,7 +675,7 @@ const FORMS = {
 };
 function openAdd(type) {
   if (!type) {
-    $('#modalBox').innerHTML = `<h2>מה רוצים להוסיף?</h2><div class="grid g2">${Object.entries(FORMS).map(([k, v]) => `<button class="btn ghost" onclick="openAdd('${k}')">${v.t}</button>`).join('')}</div><div style="margin-top:14px"><button class="btn ghost" onclick="closeModal()">סגירה</button></div>`;
+    $('#modalBox').innerHTML = `<h2>מה רוצים להוסיף?</h2><div class="grid g2">${Object.entries(FORMS).filter(([k]) => k !== 'document').map(([k, v]) => `<button class="btn ghost" onclick="openAdd('${k}')">${v.t}</button>`).join('')}</div><div style="margin-top:14px"><button class="btn ghost" onclick="closeModal()">סגירה</button></div>`;
     return $('#modal').classList.remove('hidden');
   }
   formModal(type, null);

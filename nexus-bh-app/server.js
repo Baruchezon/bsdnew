@@ -120,7 +120,7 @@ app.get('/api/items', auth, async (req, res) => {
   let where = '1=1';
   if (req.query.type) { params.push(req.query.type); where += ` and type=$${params.length}`; }
   if (!isAdmin(req)) where += " and visibility='all'";
-  const r = await pool.query(`select i.id,i.type,i.visibility,i.data,i.ext_key,i.created_by,i.created_at,i.updated_at,
+  const r = await pool.query(`select i.id,i.type,i.visibility,(i.data - 'fulltext') as data,i.ext_key,i.created_by,i.created_at,i.updated_at,
      (select count(*) from comments c where c.item_id=i.id)::int as comments
      from items i where ${where} order by i.id`, params);
   res.json(r.rows);
@@ -138,6 +138,7 @@ app.post('/api/items', auth, async (req, res) => {
 });
 
 app.put('/api/items/:id', auth, async (req, res) => {
+  SEARCH_CACHE.at = 0;
   const id = +req.params.id;
   const cur = await pool.query('select * from items where id=$1', [id]);
   const it = cur.rows[0];
@@ -239,6 +240,88 @@ app.delete('/api/admin/users/:id', auth, async (req, res) => {
   if (+req.params.id === req.user.id) return res.status(400).json({ error: 'self' });
   await pool.query('delete from users where id=$1 and role<>$2', [+req.params.id, 'admin']);
   res.json({ ok: true });
+});
+
+/* ---------- users list (names only), sync request, full-text search ---------- */
+app.get('/api/users', auth, async (req, res) => {
+  const r = await pool.query('select name from users where active order by id');
+  res.json(r.rows.map((x) => x.name));
+});
+app.post('/api/sync-request', auth, async (req, res) => {
+  const data = { title: 'בקשת עדכון קבצים', status: 'ממתין', requested_at: new Date().toISOString(), by: req.user.name };
+  await pool.query("insert into items(type,visibility,data,ext_key,created_by) values('setting','all',$1,'set-sync-req',$2) on conflict (ext_key) do update set data=excluded.data, updated_at=now()", [data, req.user.name]);
+  await pool.query('insert into activity(who,what) values($1,$2)', [req.user.name, 'ביקש עדכון קבצים']);
+  res.json({ ok: true, ...data });
+});
+app.put('/api/admin/doctext', auth, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
+  const { ext_key, text } = req.body || {};
+  if (!ext_key || typeof text !== 'string') return res.status(400).json({ error: 'input' });
+  await pool.query('insert into doc_text(ext_key,body) values($1,$2) on conflict (ext_key) do update set body=excluded.body, updated_at=now()', [ext_key, text.slice(0, 400000)]);
+  SEARCH_CACHE.at = 0;
+  res.json({ ok: true });
+});
+app.get('/api/items/:id/text', auth, async (req, res) => {
+  const r = await pool.query("select i.visibility, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.id=$1", [+req.params.id]);
+  const x = r.rows[0];
+  if (!x || (x.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  res.json({ text: x.body });
+});
+const SEARCH_CACHE = { at: 0, docs: [] };
+const sNorm = (s) => String(s || '').toLowerCase().replace(/[֑-ׇ]/g, '').replace(/[״"׳'`]/g, '').replace(/(\d),(?=\d{3})/g, '$1').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
+function sStem(w) {
+  let x = w;
+  if (/^[א-ת]+$/.test(x)) {
+    if (x.length > 4 && /^(וה|שה|וב|ול|ומ|מה|בה|לה|כש|וש)/.test(x)) x = x.slice(2); else if (x.length > 3 && /^[והבלמשכ]/.test(x)) x = x.slice(1);
+    if (x.length > 4 && /(ים|ות)$/.test(x)) x = x.slice(0, -2); else if (x.length > 3 && /[הת]$/.test(x)) x = x.slice(0, -1);
+  }
+  return x;
+}
+async function searchDocs() {
+  if (Date.now() - SEARCH_CACHE.at < 60000) return SEARCH_CACHE.docs;
+  const r = await pool.query("select i.id,i.visibility,i.data,i.updated_at, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.type='document'");
+  SEARCH_CACHE.docs = r.rows.map((x) => {
+    const d = x.data || {};
+    const meta = [d.title, d.doc_type, d.author, d.org, d.recipients, d.from, d.to, d.purpose, d.category, (d.topics || []).join(' '), d.date, d.summary, d.meaning,
+      (d.numbers || []).map((n) => n.join(' ')).join(' · '), (d.flags || []).join(' · '), (d.actions || []).join(' · ')].filter(Boolean).join('\n');
+    const raw = meta + '\n' + x.body;
+    return { id: x.id, visibility: x.visibility, title: d.title || '', raw, norm: sNorm(raw), ntitle: sNorm(d.title), hasBody: !!x.body };
+  });
+  SEARCH_CACHE.at = Date.now();
+  return SEARCH_CACHE.docs;
+}
+app.get('/api/search', auth, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').slice(0, 200);
+    const phrases = []; const rest = q.replace(/"([^"]+)"|״([^״]+)״/g, (m, a, b) => { phrases.push(sNorm(a || b).trim()); return ' '; });
+    const terms = [...new Set(sNorm(rest).split(/[\s,;:!?()\[\]]+/).filter((w) => w.length > 1).map(sStem).filter((w) => w.length > 1))];
+    const needles = [...phrases.filter(Boolean), ...terms];
+    if (!needles.length) return res.json({ q, results: [] });
+    const docs = (await searchDocs()).filter((x) => x.visibility === 'all' || isAdmin(req));
+    const out = [];
+    for (const x of docs) {
+      let score = 0, ok = true;
+      for (const n of needles) {
+        let c = 0, i = x.norm.indexOf(n);
+        if (i < 0) { ok = false; break; }
+        while (i >= 0 && c < 50) { c++; i = x.norm.indexOf(n, i + n.length); }
+        score += Math.min(c, 20) + (x.ntitle.includes(n) ? 25 : 0) + (phrases.includes(n) ? 10 : 0);
+      }
+      if (!ok) continue;
+      const snips = []; const seen = new Set();
+      for (const n of needles) {
+        let i = x.norm.indexOf(n), k = 0;
+        while (i >= 0 && k < 2 && snips.length < 4) {
+          const b = Math.max(0, i - 90); const key = Math.floor(b / 120);
+          if (!seen.has(key)) { seen.add(key); snips.push((b > 0 ? '…' : '') + x.norm.slice(b, i + n.length + 110).trim() + '…'); k++; }
+          i = x.norm.indexOf(n, i + n.length + 60);
+        }
+      }
+      out.push({ id: x.id, title: x.title, score, snippets: snips, fulltext: x.hasBody });
+    }
+    out.sort((a, b) => b.score - a.score);
+    res.json({ q, needles, count: out.length, results: out });
+  } catch (e) { console.error('search', e.message); res.status(500).json({ error: 'server' }); }
 });
 
 app.get('/healthz', async (req, res) => { try { await pool.query('select 1'); res.send('ok'); } catch (e) { res.status(500).send('db'); } });
