@@ -51,6 +51,10 @@
   #app .top .menu-btn {grid-area:menu}
   #app .top .brand {width:clamp(102px,30vw,176px)}
 }
+
+#app {--nexus-badge-width:clamp(86px,14vw,180px);--nexus-badge-label:800 clamp(12px,1.25vw,17px)/1.2 Heebo,Arial,sans-serif}
+#app .top :is(.brand,.official-nexus-logo) {width:var(--nexus-badge-width)}
+#app .top .brand span {font:var(--nexus-badge-label)}
 </style>
 </head>
 <body>
