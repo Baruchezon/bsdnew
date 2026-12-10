@@ -343,3 +343,21 @@ input,select,textarea{min-width:0;max-width:100%;border-color:#cbd9eb;box-shadow
 @media print{.hclock,.hver{display:none}.mail-msg{break-inside:avoid}}
 #app .top .top-left .btn{white-space:nowrap}
 @media(max-width:1100px){#app .top .who{white-space:nowrap;max-width:clamp(90px,14vw,170px);overflow:hidden;text-overflow:ellipsis;font-size:.76rem}#app .top .top-left .btn{padding:7px 11px;font-size:.85rem}}
+
+/* Compact BH dashboard. Existing font sizes are unchanged. */
+@media screen{
+.db-tiles{gap:10px;margin:12px 0 15px;grid-auto-rows:minmax(84px,auto)}
+.db-tile{min-height:84px;height:auto;box-sizing:border-box;padding:7px 7px 8px;gap:3px;justify-content:center;border-radius:13px;border:1px solid #ffffffd9;background:linear-gradient(155deg,var(--a) 10%,var(--b) 100%);box-shadow:inset 0 1px 1px #fff,0 2px 0 var(--edge),0 4px 9px #163d7024;overflow:visible}
+.db-tile .db-ic,.db-tile.g .db-ic{width:28px;height:28px;border-radius:8px;flex:none}
+.db-tile .db-ic svg{width:17px;height:17px}
+.db-tile b,.db-tile small{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:normal;hyphens:none;text-align:center}
+.db-tile small{display:block;overflow:visible;-webkit-line-clamp:unset}
+.db-tile:hover{transform:translateY(-2px);box-shadow:inset 0 1px 1px #fff,0 3px 0 var(--edge),0 6px 12px #163d7030}
+.db-tile:focus-visible{outline:2px solid #145db3;outline-offset:2px}
+.db-tile:active{transform:translateY(1px)}
+@media(max-width:760px){
+.db-tiles{gap:8px;grid-auto-rows:minmax(72px,auto)}
+.db-tile{min-height:72px;padding:5px 4px 6px;border-radius:11px;gap:2px}
+.db-tile .db-ic,.db-tile.g .db-ic{width:24px;height:24px;border-radius:7px}
+.db-tile .db-ic svg{width:15px;height:15px}
+}}
