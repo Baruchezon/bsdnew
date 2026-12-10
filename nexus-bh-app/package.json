@@ -5,7 +5,8 @@
   "description": "NEXUS BH - project control center for Meshek Bar Hadas",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "postinstall": "node -e \"require('fs').writeFileSync('release-build.json', JSON.stringify({builtAt:new Date().toISOString(),commit:process.env.RENDER_GIT_COMMIT||null}))\""
   },
   "engines": {
     "node": ">=18"
