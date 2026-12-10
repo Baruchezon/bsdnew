@@ -278,3 +278,68 @@ input,select,textarea{min-width:0;max-width:100%;border-color:#cbd9eb;box-shadow
 @media(max-width:420px){.top{gap:6px}.top-left{gap:5px}.top .btn{padding:7px 8px;font-size:.8rem}.brand b{font-size:.95rem}.brand img{height:32px}.db-tiles{gap:10px}.db-tile{padding:12px 6px}.db-tile b{font-size:.94rem}.db-tile small{font-size:.76rem}.login{margin:5vh 12px;padding:22px}.askbox .btn{min-width:55px;padding:8px}.catalog{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.btn,.db-tile,.card.click,.side{transition:none}}
 }
+
+/* ===== v2.0: header version + clock, 12 tiles, email correspondence ===== */
+#app .top .brandwrap>.brand{flex:none}
+.hver,.hclock{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.15;white-space:nowrap}
+.hver{align-items:flex-end;text-align:right;color:#f4d884}
+.hver b{font:700 clamp(10px,.85vw,12.5px)/1.2 Heebo,Arial,sans-serif;letter-spacing:.2px}
+.hver small{font:400 clamp(9px,.72vw,11px)/1.25 Heebo,Arial,sans-serif;color:#ffffffa8;margin-top:2px}
+.hclock{align-items:flex-start;direction:ltr;padding:5px clamp(8px,.9vw,12px);border-radius:12px;background:linear-gradient(#ffffff1f,#ffffff0a);border:1px solid #f4d88455;box-shadow:inset 0 1px 0 #ffffff22}
+.hclock b{font:800 clamp(18px,2vw,30px)/1 Heebo,Arial,sans-serif;color:#fff;font-variant-numeric:tabular-nums;letter-spacing:1px;text-shadow:0 0 10px #4fb3ff66}
+.hclock small{font:500 clamp(9px,.72vw,11px)/1.2 Heebo,Arial,sans-serif;color:#f4d884;margin-top:3px;direction:rtl;align-self:center}
+#brandLink{cursor:pointer;border-radius:10px;transition:transform .12s,filter .12s}
+#brandLink:hover{filter:brightness(1.12)}#brandLink:active{transform:scale(.97)}
+#brandLink:focus-visible{outline:2px solid #f4d884;outline-offset:3px}
+
+.db-tiles{grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.db-tile{min-height:126px;padding:12px 6px;gap:5px;overflow:hidden}
+.db-tile .db-ic{width:40px;height:40px}.db-tile .db-ic svg{width:21px;height:21px}
+.db-tile b{font-size:clamp(.8rem,.95vw,.95rem);line-height:1.2;overflow-wrap:anywhere;hyphens:auto;max-width:100%}
+.db-tile small{font-size:clamp(.68rem,.75vw,.76rem);line-height:1.25;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.db-tile:nth-child(11){--a:#e8f3ff;--b:#9fc8f2;--edge:#6f9fd6;--ic:#0e5aa7}
+.db-tile:nth-child(12){--a:#fff0f0;--b:#f6b8b8;--edge:#dc8f8f;--ic:#a23a3a}
+
+.mail-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.mail-kpis div{background:#fff;border:1px solid var(--db-line,#dde5ef);border-radius:14px;padding:10px;text-align:center;min-width:0}
+.mail-kpis b{display:block;font-size:1.5rem;color:var(--navy,#0b2d5c)}.mail-kpis span{font-size:.8rem;color:#5b6b80}
+.mail-list{display:grid;gap:10px}
+.mail-card{display:block;background:#fff;border:1px solid #dde5ef;border-radius:14px;padding:12px 14px;color:inherit;text-decoration:none;box-shadow:0 2px 6px #0b2d5c0a;transition:transform .12s,box-shadow .12s;min-width:0}
+.mail-card:hover{transform:translateY(-2px);box-shadow:0 8px 18px #0b2d5c1a}
+.mail-top{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;min-width:0}
+.mail-subj{font-size:1rem;color:var(--navy,#0b2d5c);overflow-wrap:anywhere;min-width:0}
+.mail-date{flex:none;font-size:.78rem;color:#5b6b80;white-space:nowrap}
+.mail-who{font-size:.85rem;color:#304967;margin-top:3px;overflow-wrap:anywhere}
+.mail-snip{font-size:.85rem;color:#5b6b80;margin-top:4px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.mail-tags{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}
+.tag.blue{background:#e5f0ff;color:#1b5fae}
+.mail-head{margin:8px 0 12px}.mail-head h1{overflow-wrap:anywhere}
+.mail-rel{margin-top:10px;font-size:.88rem;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mail-msg{background:#fff;border:1px solid #dde5ef;border-inline-start:4px solid #9fb3c8;border-radius:14px;padding:12px 14px;margin-bottom:10px;min-width:0}
+.mail-msg.out{border-inline-start-color:#2f9e6e}.mail-msg.in{border-inline-start-color:#e08a3c}
+.mail-mh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mail-n{flex:none;width:24px;height:24px;border-radius:50%;background:#eef3f9;color:#0b2d5c;font-size:.78rem;font-weight:700;display:grid;place-items:center}
+.mail-from{display:flex;flex-direction:column;min-width:0;flex:1}.mail-from b{overflow-wrap:anywhere}.mail-from span{font-size:.76rem;color:#5b6b80;text-align:right;overflow-wrap:anywhere}
+.mail-to{font-size:.82rem;color:#5b6b80;margin:6px 0 8px;overflow-wrap:anywhere}.mail-to span{font-weight:700}
+.mail-body{font-size:.93rem;line-height:1.7;white-space:normal;overflow-wrap:anywhere;color:#1d2b3d}
+.mail-body a{word-break:break-all}
+.mail-att{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.mail-file{background:#f4f7fb;border:1px solid #dde5ef;border-radius:9px;padding:4px 9px;font-size:.8rem;overflow-wrap:anywhere;max-width:100%}
+
+@media(min-width:761px) and (max-width:1100px){.db-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}.db-tile{min-height:112px}}
+@media(max-width:980px){.db-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){
+  .db-tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+  .db-tile{min-height:98px;padding:9px 4px;gap:3px;border-radius:15px}
+  .db-tile .db-ic{width:32px;height:32px}.db-tile .db-ic svg{width:18px;height:18px}
+  .db-tile b{font-size:.8rem}.db-tile small{font-size:.66rem}
+  .mail-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mail-top{flex-direction:column;gap:2px}
+  .hver b{font-size:10px}.hver small{font-size:8.5px}
+  #app .top .brandwrap{gap:8px}
+  .hclock{padding:3px 7px}.hclock b{font-size:17px}.hclock small{display:none}
+}
+@media(max-width:380px){.db-tile b{font-size:.74rem}.db-tile small{display:none}.db-tile{min-height:84px}}
+@media print{.hclock,.hver{display:none}.mail-msg{break-inside:avoid}}
+#app .top .top-left .btn{white-space:nowrap}
+@media(max-width:1100px){#app .top .who{white-space:nowrap;max-width:clamp(90px,14vw,170px);overflow:hidden;text-overflow:ellipsis;font-size:.76rem}#app .top .top-left .btn{padding:7px 11px;font-size:.85rem}}

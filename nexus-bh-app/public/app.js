@@ -1,7 +1,8 @@
 /* NEXUS BH - client */
 'use strict';
-const VERSION = 'גרסה: 08.12.2026 | 11:30';
-const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', askQ: '', calM: null };
+const APP_VER = '2.0';
+const APP_UPDATED = '10.12.2026 · 09:44';
+const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', mailQ: '', mailDir: 'הכול', mailScroll: 0, askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
@@ -53,7 +54,9 @@ async function boot() {
   try { S.me = await api('/api/me'); } catch (e) { return; }
   $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name + (isAdmin() ? ' · סופר-אדמין' : '');
-  $('#ver').textContent = VERSION;
+  $('#hver').innerHTML = `<b>גרסה ${APP_VER}</b><small>עודכן ${APP_UPDATED}</small>`;
+  $('#brandLink').onclick = (e) => { e.preventDefault(); if ((location.hash.slice(1) || 'home') === 'home') route(); else location.hash = 'home'; };
+  startClock();
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
@@ -64,15 +67,26 @@ async function boot() {
   route();
 }
 
+/* ---------- header clock ---------- */
+function startClock() {
+  const tick = () => {
+    const n = new Date();
+    const t = n.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jerusalem' });
+    const d = n.toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'Asia/Jerusalem' });
+    const a = $('#hclockT'), b = $('#hclockD'); if (a && a.textContent !== t) a.textContent = t; if (b && b.textContent !== d) b.textContent = d;
+  };
+  tick(); clearInterval(startClock.t); startClock.t = setInterval(tick, 10000);
+}
+
 /* ---------- router ---------- */
 const ROUTES = {
-  home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
+  home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, mail: vMail, mailt: vMailThread, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
   tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, ask: vAsk, calendar: vCalendar, task: vTask,
 };
 function route() {
   const [r, id] = (location.hash.slice(1) || 'home').split('/');
   const fn = ROUTES[r] || vHome;
-  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.r === r || (r === 'doc' && a.dataset.r === 'library') || (r === 'meeting' && a.dataset.r === 'meetings') || (r === 'task' && a.dataset.r === 'tasks') || (r === 'cmp' && a.dataset.r === 'compare')));
+  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.r === r || (r === 'doc' && a.dataset.r === 'library') || (r === 'mailt' && a.dataset.r === 'mail') || (r === 'meeting' && a.dataset.r === 'meetings') || (r === 'task' && a.dataset.r === 'tasks') || (r === 'cmp' && a.dataset.r === 'compare')));
   $('#side').classList.remove('open');
   const ac = activeAlerts().filter((a) => D(a).level === 'red').length;
   $('#alertCount').textContent = ac ? ac : '';
@@ -82,7 +96,7 @@ function route() {
 }
 
 /* ---------- helpers ---------- */
-function hrefOf(it) { return '#' + ({ meeting: 'meeting', comparison: 'cmp', document: 'doc' }[it.type] || 'doc') + '/' + it.id; }
+function hrefOf(it) { return '#' + ({ meeting: 'meeting', comparison: 'cmp', document: 'doc', email: 'mailt' }[it.type] || 'doc') + '/' + it.id; }
 function refLink(k) { const it = k && byKey(k); return it ? ` <a href="${hrefOf(it)}" onclick="event.stopPropagation()">פתיחה ←</a>` : ''; }
 function activeAlerts() { return byType('alert').filter((a) => D(a).status !== 'טופל').sort((a, b) => lvl(D(a).level) - lvl(D(b).level)); }
 const lvl = (l) => ({ red: 0, orange: 1, blue: 2 }[l] ?? 3);
@@ -124,7 +138,8 @@ function vHome() {
     ['+meeting', 'clock', '＋ פגישה', 'עם דף הכנה'], ['calendar', 'cal', 'יומן', now.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })],
     ['library', 'lib', 'ספריית מסמכים', docs.length + ' מקוטלגים'], ['zvi', 'hand', 'חדר המו"מ · צבי', gaps ? gaps + ' פערים פתוחים' : 'עמדות הצדדים', 1],
     ['calc', 'calc', 'מחשבון "מה אם"', 'דמי קליטה, אחוזים'], ['compare', 'scale', 'השוואות', byType('comparison').length + ' טבלאות'],
-    isAdmin() ? ['users', 'users', 'משתמשים', 'הזמנה במייל'] : ['alerts', 'bell', 'התראות', al.length + ' פתוחות']];
+    ['mail', 'mail', 'התכתבויות מייל', mailStats()], ['alerts', 'bell', 'התראות', al.length + ' פתוחות'],
+    ...(isAdmin() ? [['users', 'users', 'משתמשים', 'הזמנה במייל']] : [])];
   let h = `<div class="db-hello"><h1>${hi} ${esc(S.me.name.split(' ')[0])}</h1><span class="db-d">${now.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
     ${sync ? `<span class="db-sync">● עודכן ${new Date(sync).toLocaleDateString('he-IL') === now.toLocaleDateString('he-IL') ? 'היום' : new Date(sync).toLocaleDateString('he-IL')} ${new Date(sync).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</div>
   <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: מה צבי רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>
@@ -305,6 +320,61 @@ vLibrary.after = async () => {
   const my = ++_srT; const r = await api('/api/search?q=' + encodeURIComponent(q)); if (my !== _srT || S.libQ.trim() !== q) return;
   S.sr = r; const s = document.querySelector('.search'); const pos = s ? s.selectionStart : 0; route(); const s2 = document.querySelector('.search'); if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); }
 };
+/* ---------- email correspondence ---------- */
+const mailThreads = () => byType('email').slice().sort((a, b) => (parseDate(D(b).date) || 0) - (parseDate(D(a).date) || 0));
+function mailStats() {
+  const ms = byType('email').flatMap((t) => D(t).messages || []);
+  const out = ms.filter((m) => m.dir === 'נשלח').length, inn = ms.filter((m) => m.dir === 'התקבל').length;
+  return `${out} נשלחו · ${inn} התקבלו`;
+}
+const MDIR = { 'נשלח': ['green', 'שלחנו'], 'התקבל': ['orange', 'קיבלנו'], 'הלוך ושוב': ['blue', 'הלוך ושוב'], 'פנימי': ['gray', 'פנימי'] };
+const fmtDT = (s) => { const d = parseDate(s); return d ? d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jerusalem' }) + ' · ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jerusalem' }) : ''; };
+const linkify = (t) => nl(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" dir="ltr">$1</a>');
+function mailHay(t) { const d = D(t); return norm([d.subject, (d.participants || []).join(' '), ...(d.messages || []).map((m) => [m.name, m.from, (m.to || []).join(' '), m.body, (m.att || []).join(' ')].join(' '))].join(' ')); }
+function vMail() {
+  const all = mailThreads(), q = (S.mailQ || '').trim(), dir = S.mailDir || 'הכול';
+  const ms = all.flatMap((t) => D(t).messages || []);
+  const terms = q ? norm(q).split(' ').filter((w) => w.length > 1) : [];
+  const f = all.filter((t) => (dir === 'הכול' || D(t).direction === dir || (D(t).messages || []).some((m) => m.dir === dir)) && (!terms.length || terms.every((w) => mailHay(t).includes(w))));
+  const cnt = (k) => all.filter((t) => D(t).direction === k || (D(t).messages || []).some((m) => m.dir === k)).length;
+  const chips = [['הכול', 'הכול', all.length], ['נשלח', 'שלחנו', cnt('נשלח')], ['התקבל', 'קיבלנו', cnt('התקבל')], ['הלוך ושוב', 'הלוך ושוב', cnt('הלוך ושוב')], ['פנימי', 'פנימי', cnt('פנימי')]].filter((c) => c[0] === 'הכול' || c[2]);
+  const card = (t) => {
+    const d = D(t), m = (d.messages || []).slice(-1)[0] || {}, [cl, lb] = MDIR[d.direction] || ['gray', d.direction || ''];
+    const att = (d.messages || []).reduce((n, x) => n + (x.att || []).length, 0);
+    return `<a class="mail-card" href="#mailt/${t.id}" onclick="S.mailScroll=window.scrollY">
+      <div class="mail-top"><b class="mail-subj">${esc(d.subject)} ${intBadge(t)}</b><span class="mail-date">${fmtDT(d.date)}</span></div>
+      <div class="mail-who">${esc((d.participants || []).join(' · '))}</div>
+      <div class="mail-snip">${esc(String(m.body || '').replace(/\s+/g, ' ').slice(0, 220))}</div>
+      <div class="mail-tags"><span class="tag ${cl}">${esc(lb)}</span><span class="tag gray">${d.count || 1} ${d.count > 1 ? 'הודעות' : 'הודעה'}</span>${att ? `<span class="tag gray">📎 ${att} ${att > 1 ? 'קבצים' : 'קובץ'}</span>` : ''}</div></a>`;
+  };
+  return `<h1>התכתבויות מייל</h1>
+  <p class="muted">כל המיילים של הפרויקט עם התוכן המלא: מי שלח, למי, מתי, מה נכתב ואילו קבצים צורפו. התוכן נכלל גם בחיפוש ובשאלות ל-NEXUS.</p>
+  <div class="mail-kpis"><div><b>${all.length}</b><span>שרשורים</span></div><div><b>${ms.length}</b><span>מיילים</span></div><div><b>${ms.filter((m) => m.dir === 'נשלח').length}</b><span>נשלחו</span></div><div><b>${ms.filter((m) => m.dir === 'התקבל').length}</b><span>התקבלו</span></div></div>
+  <div class="flex"><input class="search" id="mailSearch" placeholder="חיפוש בכל המיילים: שם, מילה, מספר" value="${esc(S.mailQ || '')}" oninput="S.mailQ=this.value;clearTimeout(window._mq);window._mq=setTimeout(()=>{const y=window.scrollY;route();window.scrollTo(0,y);const s=$('#mailSearch');s.focus();s.setSelectionRange(s.value.length,s.value.length)},300)">
+  ${q || dir !== 'הכול' ? `<button class="btn ghost sm" onclick="S.mailQ='';S.mailDir='הכול';route()">ניקוי סינון</button>` : ''}</div>
+  <div class="chips">${chips.map(([v, l, n]) => `<button class="chip ${dir === v ? 'on' : ''}" onclick="S.mailDir='${v}';const y=window.scrollY;route();window.scrollTo(0,y)">${l}<b>${n}</b></button>`).join('')}</div>
+  <p class="muted">${f.length} שרשורים</p>
+  <div class="mail-list">${f.map(card).join('') || '<div class="empty">לא נמצאו מיילים. נסו מילה אחרת.</div>'}</div>`;
+}
+vMail.after = () => { if (S.mailScroll) { window.scrollTo(0, S.mailScroll); S.mailScroll = 0; } };
+function vMailThread(id) {
+  const t = get(id); if (!t || t.type !== 'email') return '<div class="empty">ההתכתבות לא נמצאה</div>';
+  const d = D(t), [cl, lb] = MDIR[d.direction] || ['gray', d.direction || ''];
+  const rel = (d.related || []).map((k) => byKey(k)).filter(Boolean);
+  const msg = (m, k) => { const [c2, l2] = MDIR[m.dir] || ['gray', m.dir || ''];
+    return `<div class="mail-msg ${m.dir === 'נשלח' ? 'out' : m.dir === 'התקבל' ? 'in' : ''}"><div class="mail-mh"><span class="mail-n">${k + 1}</span><div class="mail-from"><b>${esc(m.name || m.from)}</b><span dir="ltr">${esc(m.from)}</span></div><span class="tag ${c2}">${esc(l2)}</span><span class="mail-date">${fmtDT(m.date)}</span></div>
+    <div class="mail-to"><span>אל:</span> ${(m.to || []).map((x) => `<bdi>${esc(x)}</bdi>`).join(', ')}</div>
+    <div class="mail-body">${linkify(m.body || '')}</div>
+    ${(m.att || []).length ? `<div class="mail-att">${m.att.map((a) => `<span class="mail-file">📎 <bdi>${esc(a)}</bdi></span>`).join('')}</div>` : ''}</div>`; };
+  return `<a href="#mail" class="muted">→ חזרה להתכתבויות</a>
+  <div class="card mail-head"><h1>${esc(d.subject)} ${intBadge(t)}</h1>
+    <div class="mail-tags"><span class="tag ${cl}">${esc(lb)}</span><span class="tag gray">${d.count || 1} ${d.count > 1 ? 'הודעות' : 'הודעה'}</span><span class="tag gray">${fmtD(d.first_date)}${d.first_date && fmtD(d.first_date) !== fmtD(d.date) ? ' – ' + fmtD(d.date) : ''}</span></div>
+    <div class="mail-who">משתתפים: ${esc((d.participants || []).join(' · '))}</div>
+    <div class="flex docbtns">${d.mail && isAdmin() ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">פתיחה בג'ימייל ↗</a>` : ''}<button class="btn ghost" onclick="window.print()">🖨 הדפסה</button></div>
+    ${rel.length ? `<div class="mail-rel"><span>מסמכים קשורים בספרייה:</span> ${rel.map((r) => `<a class="tag" href="${hrefOf(r)}">${esc(D(r).title)}</a>`).join(' ')}</div>` : ''}</div>
+  ${(d.messages || []).map(msg).join('')}`;
+}
+
 const driveId = (d) => d.drive_id || ((String(d.url || '').match(/\/d\/([\w-]{20,})/) || [])[1]) || '';
 function vDoc(id) {
   const i = get(id); if (!i) return '<div class="empty">המסמך לא נמצא</div>';
@@ -318,6 +388,7 @@ function vDoc(id) {
   ${d.mail && isAdmin() ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל ↗</a>` : ''}
   <button class="btn ghost" onclick="printDoc(${i.id})">🖨 הדפסה</button><button class="btn ghost" onclick="pdfDoc(${i.id})">📄 הורדה כ-PDF</button>
   ${isAdmin() ? `<button class="btn ghost" onclick="editItem(${i.id})">✎ עריכה</button>` : ''}</div></div>
+  ${(() => { const th = byType('email').find((e) => (D(e).related || []).includes(i.ext_key)); return th ? `<div class="mail-rel" style="margin-top:8px"><a class="btn ghost sm" href="#mailt/${th.id}">✉ ההתכתבות המלאה במייל (${D(th).count || 1}) ←</a></div>` : ''; })()}
   <div id="pv"></div>
   <div class="catalog"><div><span>סוג מסמך</span><b>${esc(d.doc_type || '—')}</b></div><div><span>מי כתב</span><b>${esc(d.author || d.from || '—')}</b></div><div><span>גוף</span><b>${esc(d.org || '—')}</b></div>
   <div><span>אל מי</span><b>${esc(d.recipients || d.to || '—')}</b></div><div><span>תאריך</span><b>${fmtD(d.date)}</b></div><div><span>נושאים</span><b>${esc((d.topics || []).join(' · ') || '—')}</b></div>
@@ -519,10 +590,11 @@ function itemText(i) {
   const d = D(i);
   const parts = [d.title, d.summary, d.meaning, d.purpose, d.author, d.recipients, d.org, d.from, d.body, d.action, d.context, d.text, d.name, d.role, d.notes, d.conclusion, d.subtitle,
     (d.topics || []).join(' '), (d.numbers || []).map((n) => n.join(' ')).join('. '), (d.flags || []).join('. '), (d.actions || []).join('. '), (d.decisions || []).join('. '), (d.open || []).join('. '),
+    d.messages ? d.messages.map((m) => [m.name, m.from, (m.to || []).join(' '), m.body, (m.att || []).join(' ')].join('. ')).join('\n') : '', d.subject,
     d.rows ? d.rows.map((r) => (r.cells || r).join(' – ')).join('. ') : '', d.prep ? Object.values(d.prep).map((v) => Array.isArray(v) ? v.join('. ') : typeof v === 'object' ? v.text : v).join('. ') : ''];
   return parts.filter(Boolean).join('. ');
 }
-const TYPE_HE = { document: 'מסמך', meeting: 'פגישה', comparison: 'השוואה', insight: 'המלצה', alert: 'התראה', task: 'משימה', question: 'שאלה פתוחה', contact: 'איש קשר', event: 'אירוע' };
+const TYPE_HE = { document: 'מסמך', meeting: 'פגישה', comparison: 'השוואה', insight: 'המלצה', email: 'מייל', alert: 'התראה', task: 'משימה', question: 'שאלה פתוחה', contact: 'איש קשר', event: 'אירוע' };
 function askSearch(q) {
   const terms = qTerms(q); if (!terms.length) return [];
   const res = [];
