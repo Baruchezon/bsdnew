@@ -118,6 +118,9 @@ function isPrivateBilling(item){
  const d=item.data||{};
  const norm=(v)=>String(v||'').replace(/[\u0591-\u05c7]/g,'').replace(/[_\u2010-\u2015-]+/g,' ').trim();
  const billing=(v)=>/^(?:(?:re|fw|fwd|הועבר|השב)\s*:\s*)*(?:חשבוני(?:ת|ות)\s+(?:מס|זיכוי|קבלה)|חשב(?:ון|ונות)\s+זיכוי|קבל(?:ה|ות)(?:\s|$)|(?:tax\s*)?invoice(?:credit|receipt)?(?:\b|\d)|credit\s*(?:note|invoice)(?:\b|\d)|receipt(?:\b|\d))/i.test(norm(v));
+ // Private BSD retainer proposal, including the linked document, is excluded from BH.
+ if(item.type==='email' && (item.ext_key==='em-1a23af83b0aa2c64' || /^(?:(?:re|fw|fwd|הועבר|השב)\s*:\s*)*הצעה\s+לריטיינר\s+חודשי\s*$/i.test(norm(d.subject||d.title)))) return true;
+ if(item.type==='document' && (item.ext_key==='d-retainer' || /^הצעה\s+לליווי\s+עסקי\s+חודשי\s*\(ריטיינר\)\s*$/i.test(norm(d.title)))) return true;
  const source=[d.from,d.author,d.org,...(Array.isArray(d.participants)?d.participants:[])].join(' ');
  const sent=d.direction==='נשלח'||/invoice\s*4\s*u/i.test(source)||(item.type==='document'&&d.org==='BSD');
  if(item.type==='alert')return item.ext_key==='a-credit-50010';
@@ -132,7 +135,29 @@ function isPrivateBilling(item){
  return false;
 }
 
-app.get('/api/me', auth, (req, res) => res.json({ name: req.user.name, role: req.user.role }));
+// A release is recorded once per deployed build, not on every login or restart.
+// Daily version numbers advance only on days with a deployment, in Israel time.
+const RELEASE_BASE_DAY = '2026-12-10';
+const RELEASE_BASE_VERSION = 2;
+let releasePromise;
+async function registerRelease() {
+  const build = JSON.parse(require('fs').readFileSync(path.join(__dirname,'release-build.json'),'utf8'));
+  if (!build.builtAt || !Number.isFinite(Date.parse(build.builtAt))) throw new Error('Missing build timestamp');
+  const key = (build.commit || 'build') + ':' + build.builtAt;
+  await pool.query("create table if not exists nexus_bh_releases (release_key text primary key, released_at timestamptz not null, release_day date not null)");
+  await pool.query("insert into nexus_bh_releases(release_key,released_at,release_day) values('baseline-v2','2026-12-10T09:06:35Z',$1::date) on conflict do nothing",[RELEASE_BASE_DAY]);
+  await pool.query("insert into nexus_bh_releases(release_key,released_at,release_day) values($1,now(),(now() at time zone 'Asia/Jerusalem')::date) on conflict do nothing",[key]);
+  const r = await pool.query("select r.released_at, (select count(distinct x.release_day)::int from nexus_bh_releases x where x.release_day >= $2::date and x.release_day <= r.release_day) as days from nexus_bh_releases r where r.release_key=$1",[key,RELEASE_BASE_DAY]);
+  if (!r.rows[0]) throw new Error('Release not recorded');
+  return {version:String(RELEASE_BASE_VERSION+Math.max(0,r.rows[0].days-1))+'.0',updatedAt:r.rows[0].released_at};
+}
+function releaseInfo() {
+  if (!releasePromise) releasePromise = registerRelease().catch(e=>{releasePromise=undefined;console.error('Release metadata:',e.message);return null;});
+  return releasePromise;
+}
+app.get('/api/me', auth, async (req,res) => {
+  res.json({name:req.user.name,role:req.user.role,release:await releaseInfo()});
+});
 
 app.get('/api/items', auth, async (req, res) => {
   const params = [];
@@ -359,4 +384,4 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 const port = process.env.PORT || 10000;
-app.listen(port, () => console.log('NEXUS BH on', port));
+app.listen(port, () => { console.log('NEXUS BH on', port); void releaseInfo(); });
