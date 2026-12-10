@@ -113,6 +113,25 @@ async function auth(req, res, next) {
 }
 const isAdmin = (req) => req.user && req.user.role === 'admin';
 
+// Exclude BSD's own billing records from project views, without deleting originals.
+function isPrivateBilling(item){
+ const d=item.data||{};
+ const norm=(v)=>String(v||'').replace(/[\u0591-\u05c7]/g,'').replace(/[_\u2010-\u2015-]+/g,' ').trim();
+ const billing=(v)=>/^(?:(?:re|fw|fwd|הועבר|השב)\s*:\s*)*(?:חשבוני(?:ת|ות)\s+(?:מס|זיכוי|קבלה)|חשב(?:ון|ונות)\s+זיכוי|קבל(?:ה|ות)(?:\s|$)|(?:tax\s*)?invoice(?:credit|receipt)?(?:\b|\d)|credit\s*(?:note|invoice)(?:\b|\d)|receipt(?:\b|\d))/i.test(norm(v));
+ const source=[d.from,d.author,d.org,...(Array.isArray(d.participants)?d.participants:[])].join(' ');
+ const sent=d.direction==='נשלח'||/invoice\s*4\s*u/i.test(source)||(item.type==='document'&&d.org==='BSD');
+ if(item.type==='alert')return item.ext_key==='a-credit-50010';
+ if(item.type==='email'){
+  const messages=Array.isArray(d.messages)?d.messages:[];
+  const provider=messages.some(m=>/invoice\s*4\s*u/i.test(String(m.from||'')+' '+String(m.name||'')));
+  const outgoing=sent||provider||messages.some(m=>m.dir==='נשלח');
+  const files=messages.flatMap(m=>Array.isArray(m.att)?m.att:[]);
+  return outgoing&&(billing(d.subject||d.title)||(files.length>0&&files.every(billing)&&(provider||/invoice\s*4\s*u/i.test(source))));
+ }
+ if(item.type==='document')return sent&&(billing(d.doc_type)||billing(d.title));
+ return false;
+}
+
 app.get('/api/me', auth, (req, res) => res.json({ name: req.user.name, role: req.user.role }));
 
 app.get('/api/items', auth, async (req, res) => {
@@ -123,13 +142,14 @@ app.get('/api/items', auth, async (req, res) => {
   const r = await pool.query(`select i.id,i.type,i.visibility,(i.data - 'fulltext') as data,i.ext_key,i.created_by,i.created_at,i.updated_at,
      (select count(*) from comments c where c.item_id=i.id)::int as comments
      from items i where ${where} order by i.id`, params);
-  res.json(r.rows);
+  res.json(r.rows.filter((item) => !isPrivateBilling(item)));
 });
 
 function cleanData(d) { return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {}; }
 
 app.post('/api/items', auth, async (req, res) => {
   const { type, data } = req.body || {};
+  if (isPrivateBilling({type, data})) return res.status(400).json({ error: 'private_billing' });
   if (!TYPES.includes(type)) return res.status(400).json({ error: 'type' });
   const vis = isAdmin(req) && req.body.visibility === 'internal' ? 'internal' : 'all';
   const r = await pool.query('insert into items(type,visibility,data,created_by) values($1,$2,$3,$4) returning *', [type, vis, cleanData(data), req.user.name]);
@@ -142,8 +162,9 @@ app.put('/api/items/:id', auth, async (req, res) => {
   const id = +req.params.id;
   const cur = await pool.query('select * from items where id=$1', [id]);
   const it = cur.rows[0];
-  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  if (!it || isPrivateBilling(it) || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
   const data = { ...it.data, ...cleanData(req.body.data) };
+  if (isPrivateBilling({...it, data})) return res.status(400).json({ error: 'private_billing' });
   let vis = it.visibility;
   if (isAdmin(req) && ['all', 'internal'].includes(req.body.visibility)) vis = req.body.visibility;
   const r = await pool.query('update items set data=$1, visibility=$2, updated_at=now() where id=$3 returning *', [data, vis, id]);
@@ -163,7 +184,7 @@ app.post('/api/bulk', auth, async (req, res) => {
   const list = Array.isArray(req.body.items) ? req.body.items : [];
   let n = 0;
   for (const x of list) {
-    if (!TYPES.includes(x.type) || !x.ext_key) continue;
+    if (!TYPES.includes(x.type) || !x.ext_key || isPrivateBilling(x)) continue;
     const vis = x.visibility === 'internal' ? 'internal' : 'all';
     await pool.query(`insert into items(type,visibility,data,ext_key,created_by) values($1,$2,$3,$4,$5)
       on conflict (ext_key) do update set type=excluded.type, visibility=excluded.visibility,
@@ -180,25 +201,25 @@ app.post('/api/bulk', auth, async (req, res) => {
 });
 
 app.get('/api/items/:id/comments', auth, async (req, res) => {
-  const it = (await pool.query('select visibility from items where id=$1', [+req.params.id])).rows[0];
-  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.json([]);
+  const it = (await pool.query('select visibility,type,data,ext_key from items where id=$1', [+req.params.id])).rows[0];
+  if (!it || isPrivateBilling(it) || (it.visibility === 'internal' && !isAdmin(req))) return res.json([]);
   const r = await pool.query('select id,author,body,created_at from comments where item_id=$1 order by id', [+req.params.id]);
   res.json(r.rows);
 });
 app.post('/api/items/:id/comments', auth, async (req, res) => {
   const body = String((req.body || {}).body || '').trim().slice(0, 5000);
   if (!body) return res.status(400).json({ error: 'empty' });
-  const it = (await pool.query('select visibility,data from items where id=$1', [+req.params.id])).rows[0];
-  if (!it || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  const it = (await pool.query('select visibility,type,data,ext_key from items where id=$1', [+req.params.id])).rows[0];
+  if (!it || isPrivateBilling(it) || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
   const r = await pool.query('insert into comments(item_id,author,body) values($1,$2,$3) returning *', [+req.params.id, req.user.name, body]);
   await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)', [req.user.name, 'הגיב על ' + (it.data.title || ''), +req.params.id]);
   res.json(r.rows[0]);
 });
 
 app.get('/api/activity', auth, async (req, res) => {
-  const r = await pool.query(`select a.who,a.what,a.item_id,a.at from activity a left join items i on i.id=a.item_id
+  const r = await pool.query(`select a.who,a.what,a.item_id,a.at,i.type,i.data,i.ext_key from activity a left join items i on i.id=a.item_id
     where ($1::boolean or a.item_id is null or i.visibility='all') order by a.id desc limit 40`, [isAdmin(req)]);
-  res.json(r.rows);
+  res.json(r.rows.filter((item) => !isPrivateBilling(item)).map(({who,what,item_id,at}) => ({who,what,item_id,at})));
 });
 
 // admin (super-admin): users and e-mail invitations
@@ -262,9 +283,9 @@ app.put('/api/admin/doctext', auth, async (req, res) => {
   res.json({ ok: true });
 });
 app.get('/api/items/:id/text', auth, async (req, res) => {
-  const r = await pool.query("select i.visibility, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.id=$1", [+req.params.id]);
+  const r = await pool.query("select i.visibility,i.type,i.data,i.ext_key, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.id=$1", [+req.params.id]);
   const x = r.rows[0];
-  if (!x || (x.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
+  if (!x || isPrivateBilling(x) || (x.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
   res.json({ text: x.body });
 });
 const SEARCH_CACHE = { at: 0, docs: [] };
@@ -285,8 +306,8 @@ function sVariants(w) {
 }
 async function searchDocs() {
   if (Date.now() - SEARCH_CACHE.at < 60000) return SEARCH_CACHE.docs;
-  const r = await pool.query("select i.id,i.visibility,i.data,i.updated_at, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.type='document'");
-  SEARCH_CACHE.docs = r.rows.map((x) => {
+  const r = await pool.query("select i.id,i.visibility,i.data,i.type,i.ext_key,i.updated_at, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.type='document'");
+  SEARCH_CACHE.docs = r.rows.filter((x) => !isPrivateBilling(x)).map((x) => {
     const d = x.data || {};
     const meta = [d.title, d.doc_type, d.author, d.org, d.recipients, d.from, d.to, d.purpose, d.category, (d.topics || []).join(' '), d.date, d.summary, d.meaning,
       (d.numbers || []).map((n) => n.join(' ')).join(' · '), (d.flags || []).join(' · '), (d.actions || []).join(' · ')].filter(Boolean).join('\n');
