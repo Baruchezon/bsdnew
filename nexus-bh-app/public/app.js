@@ -1,7 +1,13 @@
 /* NEXUS BH - client */
 'use strict';
-const APP_VER = '2.0';
-const APP_UPDATED = '10.12.2026 · 09:44';
+function releaseLabel(release) {
+  if (!release || !release.updatedAt) return {version:'לא זמין',updated:'לא זמין'};
+  const d = new Date(release.updatedAt);
+  if (!Number.isFinite(d.getTime())) return {version:'לא זמין',updated:'לא זמין'};
+  const date = d.toLocaleDateString('he-IL',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Jerusalem'});
+  const time = d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Jerusalem'});
+  return {version:String(release.version||'לא זמין'),updated:date+' · '+time};
+}
 const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', mailQ: '', mailDir: 'הכול', mailMode: 'threads', mailScroll: 0, mailTarget: null, askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,7 +60,8 @@ async function boot() {
   try { S.me = await api('/api/me'); } catch (e) { return; }
   $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name + (isAdmin() ? ' · סופר-אדמין' : '');
-  $('#hver').innerHTML = `<b>גרסה ${APP_VER}</b><small>עודכן ${APP_UPDATED}</small>`;
+  const rel = releaseLabel(S.me.release);
+  $('#hver').innerHTML = `<b>גרסה ${esc(rel.version)}</b><small>עודכן ${esc(rel.updated)}</small>`;
   $('#brandLink').onclick = (e) => { e.preventDefault(); if ((location.hash.slice(1) || 'home') === 'home') route(); else location.hash = 'home'; };
   startClock();
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
