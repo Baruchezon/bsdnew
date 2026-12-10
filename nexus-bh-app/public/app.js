@@ -2,7 +2,7 @@
 'use strict';
 const APP_VER = '2.0';
 const APP_UPDATED = '10.12.2026 · 09:44';
-const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', mailQ: '', mailDir: 'הכול', mailScroll: 0, askQ: '', calM: null };
+const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', mailQ: '', mailDir: 'הכול', mailMode: 'threads', mailScroll: 0, mailTarget: null, askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
@@ -331,9 +331,18 @@ const MDIR = { 'נשלח': ['green', 'שלחנו'], 'התקבל': ['orange', 'ק
 const fmtDT = (s) => { const d = parseDate(s); return d ? d.toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jerusalem' }) + ' · ' + d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jerusalem' }) : ''; };
 const linkify = (t) => nl(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" dir="ltr">$1</a>');
 function mailHay(t) { const d = D(t); return norm([d.subject, (d.participants || []).join(' '), ...(d.messages || []).map((m) => [m.name, m.from, (m.to || []).join(' '), m.body, (m.att || []).join(' ')].join(' '))].join(' ')); }
+function selectMail(mode, dir = 'הכול') {
+  clearTimeout(window._mq); S.mailMode = mode; S.mailDir = dir; S.mailQ = ''; S.mailScroll = 0; route();
+}
+function mailMessageRows(threads, dir, terms) {
+  return threads.flatMap(t => (D(t).messages || []).map((m,k) => ({t,m,k})))
+    .filter(({t,m}) => (dir === 'הכול' || m.dir === dir) && terms.every(w => norm([D(t).subject,m.name,m.from,(m.to||[]).join(' '),m.body,(m.att||[]).join(' ')].join(' ')).includes(w)))
+    .sort((a,b) => (parseDate(b.m.date)||0)-(parseDate(a.m.date)||0));
+}
 function vMail() {
   const all = mailThreads(), q = (S.mailQ || '').trim(), dir = S.mailDir || 'הכול';
   const ms = all.flatMap((t) => D(t).messages || []);
+  const mode = S.mailMode || 'threads';
   const terms = q ? norm(q).split(' ').filter((w) => w.length > 1) : [];
   const f = all.filter((t) => (dir === 'הכול' || D(t).direction === dir || (D(t).messages || []).some((m) => m.dir === dir)) && (!terms.length || terms.every((w) => mailHay(t).includes(w))));
   const cnt = (k) => all.filter((t) => D(t).direction === k || (D(t).messages || []).some((m) => m.dir === k)).length;
@@ -347,14 +356,20 @@ function vMail() {
       <div class="mail-snip">${esc(String(m.body || '').replace(/\s+/g, ' ').slice(0, 220))}</div>
       <div class="mail-tags"><span class="tag ${cl}">${esc(lb)}</span><span class="tag gray">${d.count || 1} ${d.count > 1 ? 'הודעות' : 'הודעה'}</span>${att ? `<span class="tag gray">📎 ${att} ${att > 1 ? 'קבצים' : 'קובץ'}</span>` : ''}</div></a>`;
   };
+  const rows = mailMessageRows(all, dir, terms);
+  const msgCard = ({t,m,k}) => {
+    const d = D(t), [cl,lb] = MDIR[m.dir] || ['gray',m.dir || ''];
+    return `<a class="mail-card" href="#mailt/${t.id}" onclick="S.mailScroll=window.scrollY;S.mailTarget={id:${t.id},index:${k}}"><div class="mail-top"><b class="mail-subj">${esc(d.subject)} ${intBadge(t)}</b><span class="mail-date">${fmtDT(m.date)}</span></div><div class="mail-who">${esc(m.name || m.from)} · ${esc((m.to||[]).join(' · '))}</div><div class="mail-snip">${esc(String(m.body||'').replace(/\s+/g,' ').slice(0,220))}</div><div class="mail-tags"><span class="tag ${cl}">${esc(lb)}</span>${(m.att||[]).length ? `<span class="tag gray">📎 ${m.att.length} קבצים</span>` : ''}</div></a>`;
+  };
+  const kpi = (label,n,view,filter) => `<button type="button" class="mail-kpi" aria-pressed="${mode===view && dir===filter}" onclick="selectMail('${view}','${filter}')"><b>${n}</b><span>${label}</span></button>`;
   return `<h1>התכתבויות מייל</h1>
   <p class="muted">כל המיילים של הפרויקט עם התוכן המלא: מי שלח, למי, מתי, מה נכתב ואילו קבצים צורפו. התוכן נכלל גם בחיפוש ובשאלות ל-NEXUS.</p>
-  <div class="mail-kpis"><div><b>${all.length}</b><span>שרשורים</span></div><div><b>${ms.length}</b><span>מיילים</span></div><div><b>${ms.filter((m) => m.dir === 'נשלח').length}</b><span>נשלחו</span></div><div><b>${ms.filter((m) => m.dir === 'התקבל').length}</b><span>התקבלו</span></div></div>
+  <div class="mail-kpis">${kpi('שרשורים',all.length,'threads','הכול')}${kpi('מיילים',ms.length,'messages','הכול')}${kpi('נשלחו',ms.filter(m=>m.dir==='נשלח').length,'messages','נשלח')}${kpi('התקבלו',ms.filter(m=>m.dir==='התקבל').length,'messages','התקבל')}</div>
   <div class="flex"><input class="search" id="mailSearch" placeholder="חיפוש בכל המיילים: שם, מילה, מספר" value="${esc(S.mailQ || '')}" oninput="S.mailQ=this.value;clearTimeout(window._mq);window._mq=setTimeout(()=>{const y=window.scrollY;route();window.scrollTo(0,y);const s=$('#mailSearch');s.focus();s.setSelectionRange(s.value.length,s.value.length)},300)">
   ${q || dir !== 'הכול' ? `<button class="btn ghost sm" onclick="S.mailQ='';S.mailDir='הכול';route()">ניקוי סינון</button>` : ''}</div>
-  <div class="chips">${chips.map(([v, l, n]) => `<button class="chip ${dir === v ? 'on' : ''}" onclick="S.mailDir='${v}';const y=window.scrollY;route();window.scrollTo(0,y)">${l}<b>${n}</b></button>`).join('')}</div>
-  <p class="muted">${f.length} שרשורים</p>
-  <div class="mail-list">${f.map(card).join('') || '<div class="empty">לא נמצאו מיילים. נסו מילה אחרת.</div>'}</div>`;
+  <div class="chips">${(mode==='threads'?chips:[['הכול','הכול',ms.length],['נשלח','שלחנו',ms.filter(m=>m.dir==='נשלח').length],['התקבל','קיבלנו',ms.filter(m=>m.dir==='התקבל').length],['פנימי','פנימי',ms.filter(m=>m.dir==='פנימי').length]]).map(([v,l,n])=>`<button class="chip ${dir===v?'on':''}" onclick="S.mailDir='${v}';const y=window.scrollY;route();window.scrollTo(0,y)">${l}<b>${n}</b></button>`).join('')}</div>
+  <p class="muted" aria-live="polite">${mode==='messages'?rows.length+' מיילים':f.length+' שרשורים'}</p>
+  <div class="mail-list">${(mode==='messages'?rows.map(msgCard):f.map(card)).join('') || '<div class="empty">לא נמצאו מיילים. נסו מילה אחרת.</div>'}</div>`;
 }
 vMail.after = () => { if (S.mailScroll) { window.scrollTo(0, S.mailScroll); S.mailScroll = 0; } };
 function vMailThread(id) {
@@ -362,7 +377,7 @@ function vMailThread(id) {
   const d = D(t), [cl, lb] = MDIR[d.direction] || ['gray', d.direction || ''];
   const rel = (d.related || []).map((k) => byKey(k)).filter(Boolean);
   const msg = (m, k) => { const [c2, l2] = MDIR[m.dir] || ['gray', m.dir || ''];
-    return `<div class="mail-msg ${m.dir === 'נשלח' ? 'out' : m.dir === 'התקבל' ? 'in' : ''}"><div class="mail-mh"><span class="mail-n">${k + 1}</span><div class="mail-from"><b>${esc(m.name || m.from)}</b><span dir="ltr">${esc(m.from)}</span></div><span class="tag ${c2}">${esc(l2)}</span><span class="mail-date">${fmtDT(m.date)}</span></div>
+    return `<div id="mail-message-${k}" class="mail-msg ${m.dir === 'נשלח' ? 'out' : m.dir === 'התקבל' ? 'in' : ''}"><div class="mail-mh"><span class="mail-n">${k + 1}</span><div class="mail-from"><b>${esc(m.name || m.from)}</b><span dir="ltr">${esc(m.from)}</span></div><span class="tag ${c2}">${esc(l2)}</span><span class="mail-date">${fmtDT(m.date)}</span></div>
     <div class="mail-to"><span>אל:</span> ${(m.to || []).map((x) => `<bdi>${esc(x)}</bdi>`).join(', ')}</div>
     <div class="mail-body">${linkify(m.body || '')}</div>
     ${(m.att || []).length ? `<div class="mail-att">${m.att.map((a) => `<span class="mail-file">📎 <bdi>${esc(a)}</bdi></span>`).join('')}</div>` : ''}</div>`; };
@@ -374,6 +389,14 @@ function vMailThread(id) {
     ${rel.length ? `<div class="mail-rel"><span>מסמכים קשורים בספרייה:</span> ${rel.map((r) => `<a class="tag" href="${hrefOf(r)}">${esc(D(r).title)}</a>`).join(' ')}</div>` : ''}</div>
   ${(d.messages || []).map(msg).join('')}`;
 }
+
+vMailThread.after = (id) => {
+  const target = S.mailTarget; S.mailTarget = null;
+  if (target && target.id === +id) {
+    const el = document.getElementById('mail-message-' + target.index);
+    if (el) { el.classList.add('mail-msg-target'); el.scrollIntoView({block:'start'}); }
+  }
+};
 
 const driveId = (d) => d.drive_id || ((String(d.url || '').match(/\/d\/([\w-]{20,})/) || [])[1]) || '';
 function vDoc(id) {
