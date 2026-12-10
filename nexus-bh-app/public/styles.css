@@ -361,3 +361,24 @@ input,select,textarea{min-width:0;max-width:100%;border-color:#cbd9eb;box-shadow
 .db-tile .db-ic,.db-tile.g .db-ic{width:24px;height:24px;border-radius:7px}
 .db-tile .db-ic svg{width:15px;height:15px}
 }}
+
+/* Compact six-column dashboard; clickable mail summary cards. */
+@media screen{
+#app .db-tiles{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:10px 0 14px;grid-auto-rows:minmax(64px,auto)}
+#app .db-tile{min-height:64px;padding:5px 4px;gap:2px;border-radius:11px}
+#app .db-tile .db-ic{width:24px;height:24px;border-radius:7px}
+#app .db-tile .db-ic svg{width:15px;height:15px}
+#app .db-tile b,#app .db-tile small{max-width:100%;overflow-wrap:anywhere;line-height:1.2}
+#app .mail-kpis{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.mail-kpis .mail-kpi{appearance:none;cursor:pointer;font:inherit;color:var(--navy,#0b2d5c);background:linear-gradient(145deg,#fff,#dceafa);border:1px solid #cddcf0;border-radius:11px;box-shadow:0 2px 0 #a9bfdc,0 3px 7px #163d701a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:0;min-height:64px;padding:4px 5px;overflow-wrap:anywhere;transition:background .15s,transform .15s}
+.mail-kpis .mail-kpi:nth-child(3){background:linear-gradient(145deg,#f1fff9,#b9e8d2)}
+.mail-kpis .mail-kpi:nth-child(4){background:linear-gradient(145deg,#fff8ee,#ffdfbd)}
+.mail-kpis .mail-kpi b{line-height:1.15}
+.mail-kpis .mail-kpi span{line-height:1.25}
+.mail-kpis .mail-kpi[aria-pressed="true"]{outline:2px solid #1e78d7;outline-offset:-2px}
+.mail-kpis .mail-kpi:hover{transform:translateY(-1px);box-shadow:0 2px 0 #a9bfdc,0 5px 9px #163d7026}
+.mail-kpis .mail-kpi:focus-visible{outline:2px solid #0b2d5c;outline-offset:2px}
+.mail-msg-target{outline:2px solid #1e78d7;scroll-margin-top:125px}
+@media(max-width:700px){#app .db-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}#app .mail-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:360px){#app .mail-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}
