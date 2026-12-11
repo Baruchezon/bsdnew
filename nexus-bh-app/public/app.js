@@ -160,12 +160,12 @@ function vHome() {
     const filled = prepParts.filter((k) => p[k] && (!Array.isArray(p[k]) || p[k].length)).length;
     const prepPct = Math.round((filled / prepParts.length) * 70 + (pre.length ? (1 - preOpen / pre.length) * 30 : 30));
     const cs = p.chances ? String(p.chances.score || '').split(/[·:]/)[0].trim() : '';
-    h += `<div class="db-meet"><div class="db-cd"><b>${n === 0 ? 'היום' : n}</b><div>${n === 0 ? '' : n === 1 ? 'יום לפגישה' : 'ימים לפגישה'}</div></div>
-    <div class="db-mi"><h2>${esc(d.title)}</h2><div class="db-m">יום ${HE_DAYS[md.getDay()]} ${fmtD(d.date)} · ${esc(d.time || '')} · ${esc(d.place || '')}</div>
-    <div class="db-bars"><div>הכנה מוכנה: ${prepPct}%<span class="db-t"><i style="width:${prepPct}%"></i></span></div>
+    h += `<div class="db-meet" style="padding:10px 16px;gap:12px;margin-bottom:12px;border-radius:16px"><div class="db-cd" style="min-width:70px;padding-inline-end:10px"><b style="font-size:2.15rem">${n === 0 ? 'היום' : n}</b><div>${n === 0 ? '' : n === 1 ? 'יום לפגישה' : 'ימים לפגישה'}</div></div>
+    <div class="db-mi"><h2 style="margin-bottom:2px">${esc(d.title)}</h2><div class="db-m">יום ${HE_DAYS[md.getDay()]} ${fmtD(d.date)} · ${esc(d.time || '')} · מיקום: ${esc(d.place || 'טרם נקבע')}</div>
+    <div class="db-bars" style="margin-top:6px;gap:10px"><div>הכנה מוכנה: ${prepPct}%<span class="db-t"><i style="width:${prepPct}%"></i></span></div>
     ${cs ? `<div>סיכויים: ${esc(cs)}<span class="db-t"><i style="width:${chanceW(cs)}%"></i></span></div>` : ''}
     <div>${preOpen ? preOpen + ' משימות פתוחות לפני הפגישה' : 'כל המשימות לפני הפגישה בוצעו'}<span class="db-t"><i style="width:${pre.length ? Math.round(100 * (1 - preOpen / pre.length)) : 100}%;background:${preOpen ? '#ff9f5a' : '#5fd39a'}"></i></span></div></div></div>
-    <a class="db-go" href="#meeting/${up.id}">לדף ההכנה ←</a></div>`;
+    <a class="db-go" style="padding:6px 12px" href="#meeting/${up.id}">לדף ההכנה ←</a></div>`;
   }
   const kst = (k) => { const t = (k.note || '') + ' ' + (k.status || ''); return k.state || (/פג|פגה|התוקף פג/.test(t) ? 'r' : /דיבר|לא סגור|להחלטה|בפנייה|הכסף מגיע/.test(t) ? 'o' : 'g'); };
   const KST = { g: 'תקין', o: 'להחלטה', r: 'פג תוקף' };
