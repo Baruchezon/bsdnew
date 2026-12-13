@@ -221,13 +221,14 @@ async function saveStages() {
 function syncLabel() {
   const rq = byKey('set-sync-req'), sy = byKey('set-sync');
   const last = sy && D(sy).last ? new Date(D(sy).last) : null;
-  if (rq && D(rq).status === 'ממתין' && (!last || new Date(D(rq).requested_at) > last)) return 'ממתין לעדכון…';
+  if (rq && D(rq).status === 'ממתין' && (!last || new Date(D(rq).requested_at) > last)) return 'העדכון יתחיל ' + nextSyncText(new Date(D(rq).requested_at));
+  if (rq && D(rq).status === 'מעדכן') return 'מעדכן עכשיו…';
   return last ? 'עודכן ' + (last.toDateString() === new Date().toDateString() ? 'היום ' : last.toLocaleDateString('he-IL') + ' ') + last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : 'לחצו לעדכון';
 }
 async function requestSync() {
   if (!confirm('לבדוק עכשיו קבצים חדשים בדרייב, מיילים חדשים ופגישות ביומן, ולעדכן את NEXUS BH?')) return;
   await api('/api/sync-request', { method: 'POST' }); await load(); route();
-  toast('הבקשה נקלטה. העדכון ייכנס תוך שעה לכל היותר.');
+  toast('הבקשה נקלטה. העדכון יתחיל ' + nextSyncText(new Date()) + '.');
 }
 
 /* ---------- tasks ---------- */
@@ -844,3 +845,12 @@ async function checkNews() {
   $('#modal').classList.remove('hidden');
 }
 async function newsSeen() { closeModal(); try { await api('/api/news/seen', { method: 'POST' }); } catch (e) {} }
+
+/* Next check of the "עדכון קבצים" request: minute :02 of every hour, 06:02–23:02 Israel time. */
+function nextSyncText(from) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(from).map((x) => [x.type, x.value]));
+  let h = +p.hour, m = +p.minute, tomorrow = false;
+  if (m >= 2) h += 1;
+  if (h < 6) h = 6; else if (h > 23) { h = 6; tomorrow = true; }
+  return (tomorrow ? 'מחר ב-' : 'ב-') + String(h).padStart(2, '0') + ':02';
+}
