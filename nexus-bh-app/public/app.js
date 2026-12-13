@@ -33,23 +33,31 @@ async function api(path, opt = {}) {
   return r.json();
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
-async function loginRequest() {
-  const email = $('#lEmail').value.trim(); $('#lErr').textContent = ''; $('#lBtn1').disabled = true;
-  try {
-    const r = await fetch('/api/login/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-    if (r.status === 429) $('#lErr').textContent = 'יותר מדי ניסיונות. נסו שוב בעוד רבע שעה.';
-    else if (r.status === 503) $('#lErr').textContent = 'שליחת קודים עוד לא הופעלה. פנו לברוך.';
-    else if (!r.ok) $('#lErr').textContent = 'לא הצלחנו לשלוח את הקוד. נסו שוב.';
-    else { $('#lf1').classList.add('hidden'); $('#lf2').classList.remove('hidden'); $('#lSent').textContent = 'אם הכתובת ' + email + ' רשומה במערכת, נשלח אליה קוד. הקוד בתוקף ל-10 דקות.'; $('#lCode').focus(); }
-  } finally { $('#lBtn1').disabled = false; }
+let G_ID = null, G_READY = false;
+async function gInit() {
+  if (G_READY) return;
+  if (G_ID === null) { try { G_ID = (await (await fetch('/api/login/config')).json()).googleClientId || ''; } catch (e) { G_ID = ''; } }
+  if (!G_ID) throw new Error('not_ready');
+  for (let i = 0; i < 80 && !(window.google && google.accounts && google.accounts.id); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!(window.google && google.accounts && google.accounts.id)) throw new Error('no_gsi');
+  google.accounts.id.initialize({ client_id: G_ID, callback: onGoogleCred, ux_mode: 'popup' });
+  G_READY = true;
 }
-async function loginVerify() {
-  const r = await fetch('/api/login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: $('#lEmail').value.trim(), code: $('#lCode').value }) });
+// Shows Google's own sign-in button in place of the placeholder as soon as the login screen opens.
+async function gRender() {
+  $('#lErr').textContent = '';
+  try { await gInit(); } catch (e) { $('#lErr').textContent = e.message === 'not_ready' ? 'הכניסה עם Google עוד לא הופעלה. פנו לברוך.' : 'לא הצלחנו לטעון את Google. רעננו את הדף ונסו שוב.'; return; }
+  const box = $('#gBox'); const w = Math.min(320, Math.max(220, box.clientWidth || 300));
+  google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'he', width: w });
+}
+function googleLogin() { gRender(); }
+async function onGoogleCred(resp) {
+  const r = await fetch('/api/login/google', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential: resp.credential }) });
   if (r.ok) { $('#login').classList.add('hidden'); boot(); return; }
   const j = await r.json().catch(() => ({}));
-  $('#lErr').textContent = j.error === 'wrong' ? 'הקוד שגוי. נסו שוב.' : 'הקוד פג או נוצל. בקשו קוד חדש.';
+  $('#lErr').textContent = j.error === 'not_allowed' ? `לחשבון ${j.email} אין הרשאה למערכת. פנו לברוך.` : 'הכניסה נכשלה. נסו שוב.';
 }
-function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
+function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); gRender(); }
 
 async function load() {
   S.items = await api('/api/items');
@@ -147,7 +155,7 @@ function vHome() {
     ['library', 'lib', 'ספריית מסמכים', docs.length + ' מקוטלגים'], ['zvi', 'hand', 'חדר המו"מ · צבי', gaps ? gaps + ' פערים פתוחים' : 'עמדות הצדדים', 1],
     ['calc', 'calc', 'מחשבון "מה אם"', 'דמי קליטה, אחוזים'], ['compare', 'scale', 'השוואות', byType('comparison').length + ' טבלאות'],
     ['mail', 'mail', 'התכתבויות מייל', mailStats()], ['alerts', 'bell', 'התראות', al.length + ' פתוחות'],
-    ...(isAdmin() ? [['users', 'users', 'משתמשים', 'הזמנה במייל']] : [])];
+    ...(isAdmin() ? [['users', 'users', 'משתמשים', 'מי יכול להיכנס']] : [])];
   let h = `<div class="db-hello"><h1>${hi} ${esc(S.me.name.split(' ')[0])}</h1><span class="db-d">${now.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
     ${sync ? `<span class="db-sync">● עודכן ${new Date(sync).toLocaleDateString('he-IL') === now.toLocaleDateString('he-IL') ? 'היום' : new Date(sync).toLocaleDateString('he-IL')} ${new Date(sync).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</div>
   <form class="askbox" onsubmit="event.preventDefault();S.askQ=this.q.value;location.hash='ask'"><input name="q" placeholder="שאלו כל שאלה: מה צבי רוצה? כמה עולה הציוד? מה סוכם בזום?"><button class="btn gold">שאל</button></form>
@@ -585,31 +593,31 @@ function vGuide() {
 
 function vUsers() {
   if (!isAdmin()) return '';
-  return `<h1>משתמשים</h1><p class="muted">הכניסה למערכת היא בקוד שנשלח למייל. כדי לצרף מישהו: כותבים שם ואימייל ולוחצים "הוספה ושליחת הזמנה". המשתמש מקבל מ-baruch@bsd-bbi.co.il מייל עם קוד והנחיה מסודרת איך להיכנס. משתמש רגיל רואה הכול חוץ מהחומר הפנימי, ולא יכול למחוק או לנהל משתמשים.</p>
-  <div class="card"><h3>הוספת משתמש</h3><form class="flex" onsubmit="event.preventDefault();newUser()"><input id="nuName" placeholder="שם מלא" required style="max-width:220px"><input id="nuEmail" type="email" placeholder="אימייל" required style="max-width:260px" dir="ltr"><button class="btn gold" id="nuBtn">הוספה ושליחת הזמנה</button></form><div id="newUserOut" class="muted" style="margin-top:8px"></div></div>
+  return `<h1>משתמשים</h1><p class="muted">הכניסה למערכת היא עם חשבון Google. כדי לצרף מישהו: כותבים שם וכתובת Gmail שלו ולוחצים "הוספה". לא נשלח שום מייל: הוא פותח את הקישור, לוחץ "כניסה עם Google" ונכנס. מי שלא ברשימה לא יכול להיכנס. משתמש רגיל רואה הכול חוץ מהחומר הפנימי, ולא יכול למחוק או לנהל משתמשים.</p>
+  <div class="card"><h3>הוספת משתמש</h3><form class="flex" onsubmit="event.preventDefault();newUser()"><input id="nuName" placeholder="שם מלא" required style="max-width:220px"><input id="nuEmail" type="email" placeholder="כתובת Gmail / Google" required style="max-width:260px" dir="ltr"><button class="btn gold" id="nuBtn">הוספה</button></form><div id="newUserOut" class="muted" style="margin-top:8px"></div></div>
   <div class="card" id="usersBox" style="margin-top:14px">טוען…</div>`;
 }
 vUsers.after = async () => {
   const us = await api('/api/admin/users');
   $('#usersBox').innerHTML = '<h3>משתמשים קיימים</h3>' + us.map((u) => `<div class="task"><div class="sp"><div class="t">${esc(u.name)} <span class="tag ${u.role === 'admin' ? '' : 'gray'}">${u.role === 'admin' ? 'סופר-אדמין' : 'משתמש'}</span>${u.active ? '' : ' <span class="tag red">חסום</span>'}</div>
     <div class="muted" dir="ltr" style="text-align:right">${esc((u.email || '').split(',')[0])}</div><div class="muted">${u.last_seen ? 'נכנס לאחרונה: ' + new Date(u.last_seen).toLocaleString('he-IL') : 'עוד לא נכנס'}</div></div>
-    ${u.role === 'admin' ? '' : `<div class="flex"><button class="btn sm" onclick="reInvite(${u.id},'${esc(u.name)}')">שליחת הזמנה שוב</button>${u.active ? `<button class="btn sm ghost" onclick="blockUser(${u.id},'${esc(u.name)}')">חסימה</button>` : ''}<button class="btn sm ghost" onclick="delUser(${u.id},'${esc(u.name)}')">מחיקה</button></div>`}</div>`).join('');
+    ${u.role === 'admin' ? '' : `<div class="flex">${u.active ? '' : `<button class="btn sm" onclick="activateUser(${u.id},'${esc(u.name)}')">שחרור חסימה</button>`}${u.active ? `<button class="btn sm ghost" onclick="blockUser(${u.id},'${esc(u.name)}')">חסימה</button>` : ''}<button class="btn sm ghost" onclick="delUser(${u.id},'${esc(u.name)}')">מחיקה</button></div>`}</div>`).join('');
 };
-const ERRS = { mail_not_ready: 'שליחת המיילים עוד לא הופעלה (חסרה סיסמת האפליקציה של ג\'ימייל).', exists: 'כבר קיים משתמש עם המייל הזה.', input: 'צריך שם ואימייל תקין.', send_failed: 'המשתמש נוצר, אבל שליחת המייל נכשלה. אפשר ללחוץ "שליחת הזמנה שוב".' };
+const ERRS = { exists: 'כבר קיים משתמש עם המייל הזה.', input: 'צריך שם ואימייל תקין.' };
 async function adminCall(path, opt) {
   const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opt, body: opt && opt.body ? JSON.stringify(opt.body) : undefined });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(ERRS[j.error] || 'משהו השתבש. נסו שוב.'); return j;
 }
 async function newUser() {
   const name = $('#nuName').value.trim(), email = $('#nuEmail').value.trim(); if (!name || !email) return;
-  if (!confirm(`לשלוח הזמנה למערכת אל ${name} (${email})?`)) return;
+  if (!confirm(`להוסיף את ${name} (${email})? הוא יוכל להיכנס עם חשבון Google הזה.`)) return;
   $('#nuBtn').disabled = true;
-  try { await adminCall('/api/admin/users', { method: 'POST', body: { name, email } }); $('#newUserOut').textContent = `נשלחה הזמנה אל ${name}. הקוד במייל בתוקף ל-24 שעות.`; $('#nuName').value = ''; $('#nuEmail').value = ''; }
+  try { await adminCall('/api/admin/users', { method: 'POST', body: { name, email } }); $('#newUserOut').textContent = `${name} נוסף. הוא נכנס דרך "כניסה עם Google" עם ${email}. לא נשלח שום מייל.`; $('#nuName').value = ''; $('#nuEmail').value = ''; }
   catch (e) { $('#newUserOut').textContent = e.message; }
   $('#nuBtn').disabled = false; vUsers.after();
 }
-async function reInvite(id, n) { if (!confirm(`לשלוח שוב הזמנה עם קוד חדש אל ${n}?`)) return; try { await adminCall(`/api/admin/users/${id}/invite`, { method: 'POST' }); toast('ההזמנה נשלחה ✓'); } catch (e) { toast(e.message); } vUsers.after(); }
-async function blockUser(id, n) { if (!confirm(`לחסום את ${n}? הוא ינותק מיד ולא יוכל לקבל קוד.`)) return; await adminCall(`/api/admin/users/${id}/block`, { method: 'POST' }); toast('נחסם'); vUsers.after(); }
+async function activateUser(id, n) { if (!confirm(`לשחרר את החסימה של ${n}?`)) return; await adminCall(`/api/admin/users/${id}/activate`, { method: 'POST' }); toast('החסימה שוחררה'); vUsers.after(); }
+async function blockUser(id, n) { if (!confirm(`לחסום את ${n}? הוא ינותק מיד ולא יוכל להיכנס.`)) return; await adminCall(`/api/admin/users/${id}/block`, { method: 'POST' }); toast('נחסם'); vUsers.after(); }
 async function delUser(id, n) { if (!confirm(`למחוק את המשתמש ${n}? ההערות שכתב נשארות.`)) return; await adminCall(`/api/admin/users/${id}`, { method: 'DELETE' }); toast('נמחק'); vUsers.after(); }
 
 /* ---------- Ask NEXUS ---------- */

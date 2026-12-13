@@ -162,6 +162,8 @@ tr.hl td{background:#fffbea}
 .lform input{font:inherit;font-size:1.05rem;padding:12px 14px;border:1px solid #cfd8e6;border-radius:12px;text-align:center}
 .lform #lCode{letter-spacing:8px;font-size:1.4rem;font-weight:700}
 .lform a{font-size:.9rem}
+.gbox{display:flex;justify-content:center;min-height:44px}.gbox>.gbtn{width:100%}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;border:1px solid #cfd8e6;border-radius:12px;padding:13px 16px;font:inherit;font-size:1.05rem;font-weight:600;color:#1f1f1f;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.08)}.gbtn:hover{background:#f7f9fc}.gbtn:disabled{opacity:.6;cursor:wait}.gbtn svg{width:22px;height:22px;flex:none}
 .lerr{color:#c62828;min-height:1.2em;font-weight:600}
 
 /* ---------- dashboard ---------- */
