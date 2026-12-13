@@ -64,6 +64,7 @@ async function boot() {
   $('#hver').innerHTML = `<b>גרסה ${esc(rel.version)}</b><small>עודכן ${esc(rel.updated)}</small>`;
   $('#brandLink').onclick = (e) => { e.preventDefault(); if ((location.hash.slice(1) || 'home') === 'home') route(); else location.hash = 'home'; };
   startClock();
+  setTimeout(checkNews, 600); setInterval(() => { if (!document.hidden && $('#modal').classList.contains('hidden')) checkNews(); }, 10 * 60 * 1000);
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
@@ -817,3 +818,21 @@ function editItem(id) { const i = get(id); formModal(i.type, i); }
 function closeModal() { $('#modal').classList.add('hidden'); }
 
 boot();
+
+/* ---------- "what's new" message: new files / emails since the last visit ---------- */
+async function checkNews() {
+  let r; try { r = await api('/api/news'); } catch (e) { return; }
+  const list = (r && r.items) || []; if (!list.length) return;
+  await load(); route();
+  const docs = list.filter((x) => x.type === 'document'), mails = list.filter((x) => x.type === 'email');
+  const cnt = (n, one, many) => n === 1 ? one : n + ' ' + many;
+  const head = [docs.length ? cnt(docs.length, 'קובץ חדש', 'קבצים חדשים') : '', mails.length ? cnt(mails.length, 'מייל חדש', 'מיילים חדשים') : ''].filter(Boolean).join(' ו');
+  const sync = byKey('set-sync'); const last = sync && D(sync).last ? new Date(D(sync).last) : null;
+  const row = (x) => `<a class="nw-row" href="#${x.type === 'email' ? 'mailt' : 'doc'}/${x.id}" onclick="newsSeen()"><span class="nw-ic ${x.type === 'email' ? 'm' : 'd'}">${x.type === 'email' ? '✉' : '📄'}</span><span class="nw-t"><b>${esc(x.title)}</b>${x.internal ? ' <span class="tag gray">רק אצלך</span>' : ''}<small>${x.type === 'email' ? (x.count ? x.count + ' הודעות בשרשור · ' : '') + 'התכתבויות מייל' : esc((x.folder || 'ספריית מסמכים').replace('קבוצת בר הדס משותף › ', ''))}</small></span><span class="nw-d">${fmtD(String(x.date || x.new_at).slice(0, 10))}</span></a>`;
+  $('#modalBox').innerHTML = `<div class="nw" dir="rtl"><div class="nw-h"><span class="nw-bell">🔔</span><div><b>${esc(head)}</b><small>נכנסו למערכת מאז הכניסה הקודמת שלך${last ? ' · עדכון אחרון ' + last.toLocaleDateString('he-IL') + ' ' + last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : ''}</small></div></div>
+  ${docs.length ? `<div class="nw-sec">קבצים חדשים (${docs.length})</div>${docs.map(row).join('')}` : ''}
+  ${mails.length ? `<div class="nw-sec">מיילים חדשים (${mails.length})</div>${mails.map(row).join('')}` : ''}
+  <div class="nw-f"><button class="btn" onclick="newsSeen()">קראתי, תודה</button></div></div>`;
+  $('#modal').classList.remove('hidden');
+}
+async function newsSeen() { closeModal(); try { await api('/api/news/seen', { method: 'POST' }); } catch (e) {} }
