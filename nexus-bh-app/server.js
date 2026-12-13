@@ -258,6 +258,29 @@ app.post('/api/sync-request', auth, async (req, res) => {
   await pool.query('insert into activity(who,what) values($1,$2)', [req.user.name, 'ביקש עדכון קבצים']);
   res.json({ ok: true, ...data });
 });
+/* ---------- "what's new" message on opening the system ---------- */
+let newsReady;
+function ensureNews(){ if(!newsReady) newsReady=pool.query('alter table users add column if not exists news_seen_at timestamptz').catch(e=>{newsReady=undefined;throw e;}); return newsReady; }
+app.get('/api/news', auth, async (req, res) => {
+  if (req.user.sync) return res.json({ items: [] });
+  await ensureNews();
+  const u = await pool.query('select news_seen_at from users where id=$1', [req.user.id]);
+  let since = u.rows[0] && u.rows[0].news_seen_at;
+  if (!since) { const r = await pool.query('update users set news_seen_at=now() where id=$1 returning news_seen_at', [req.user.id]); return res.json({ since: r.rows[0].news_seen_at, items: [] }); }
+  const r = await pool.query(`select i.id,i.type,i.visibility,i.ext_key,(i.data - 'fulltext' - 'messages') as data,
+      coalesce((i.data->>'new_at')::timestamptz, i.created_at) as new_at
+    from items i where i.type in ('document','email')
+      and coalesce((i.data->>'new_at')::timestamptz, i.created_at) > $1 ${isAdmin(req) ? '' : "and i.visibility='all'"}
+    order by 6 desc limit 60`, [since]);
+  const items = r.rows.filter((x) => !isPrivateBilling(x)).map((x) => ({ id: x.id, type: x.type, title: x.data.title || x.data.subject || '', date: x.data.date || '', folder: x.data.folder || '', count: x.data.count || null, new_at: x.new_at, internal: x.visibility === 'internal' }));
+  res.json({ since, items });
+});
+app.post('/api/news/seen', auth, async (req, res) => {
+  if (req.user.sync) return res.json({ ok: true });
+  await ensureNews();
+  await pool.query('update users set news_seen_at=now() where id=$1', [req.user.id]);
+  res.json({ ok: true });
+});
 app.put('/api/admin/doctext', auth, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
   const { ext_key, text } = req.body || {};
