@@ -4,7 +4,7 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const { Pool } = require('pg');
-const nodemailer = require('nodemailer');
+const { OAuth2Client } = require('google-auth-library');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 5 });
 const SYNC_KEY = process.env.SYNC_KEY || '';
@@ -19,7 +19,7 @@ const TYPES = ['document', 'meeting', 'task', 'alert', 'comparison', 'insight', 
 
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
-  res.set('Referrer-Policy', 'no-referrer');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.set('X-Frame-Options', 'SAMEORIGIN');
   next();
 });
@@ -30,70 +30,35 @@ async function userFromToken(token) {
   return r.rows[0] || null;
 }
 
-/* ---------- login by e-mail code (sent from Baruch's mailbox) ---------- */
-const MAIL_READY = !!(process.env.SMTP_USER && process.env.SMTP_PASS);
-const mailer = MAIL_READY ? nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.gmail.com', port: +(process.env.SMTP_PORT || 465), secure: (process.env.SMTP_PORT || '465') === '465', auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } }) : null;
-const MAIL_FROM = process.env.MAIL_FROM || `"ברוך איזון" <${process.env.SMTP_USER || ''}>`;
+/* ---------- login with Google (only users on the allowed list) ---------- */
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const gclient = new OAuth2Client(GOOGLE_CLIENT_ID);
 const normEmail = (e) => { let x = String(e || '').trim().toLowerCase().replace(/\s+/g, ''); const [a, d] = x.split('@'); if (d === 'gmail.com' || d === 'googlemail.com') x = a.split('+')[0].replace(/\./g, '') + '@gmail.com'; return x; };
 async function userByEmail(email) {
   const e = normEmail(email); if (!e || !e.includes('@')) return null;
   const r = await pool.query('select id,name,role,email from users where email is not null and active');
   return r.rows.find((u) => String(u.email).split(',').map(normEmail).includes(e)) || null;
 }
-const SITE = process.env.SITE_URL || 'https://nexus-bh-app.onrender.com';
-const escH = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-async function sendCode(u, to, invite) {
-  const email = normEmail(to);
-  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-  await pool.query(`insert into login_codes(email,user_id,code_hash,expires) values($1,$2,$3, now() + interval '${invite ? '24 hours' : '10 minutes'}')`, [email, u.id, sha(email + ':' + code)]);
-  const first = escH(u.name.split(' ')[0]);
-  const box = `<div style="font-size:34px;font-weight:700;letter-spacing:6px;margin:14px 0;color:#0b2d5c">${code}</div>`;
-  const sign = `<br>ברוך איזון<br><span style="color:#C89B2C">BSD Business Brokers Israel</span> | 077-4446707`;
-  let subject, html, text;
-  if (invite) {
-    subject = 'הוזמנת למערכת NEXUS BH – משק בר הדס';
-    html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;line-height:1.6;color:#17365D">שלום ${first},<br><br>פתחתי לך משתמש במערכת <b>NEXUS BH</b> – מרכז הניהול של פרויקט הביוצ'אר והטריגנרציה במשק בר הדס. במערכת מרוכזים כל המסמכים, הצעות המחיר, סיכומי הפגישות, ההשוואות, המשימות וההתראות של הפרויקט.<br><br><b>איך נכנסים בפעם הראשונה:</b><ol style="margin:6px 0 6px 0;padding-right:20px"><li>פותחים את הכתובת: <a href="${SITE}">${SITE}</a></li><li>מקלידים את כתובת המייל הזו: <b dir="ltr">${escH(to)}</b></li><li>לוחצים על <b>"כבר קיבלתי קוד במייל"</b></li><li>מקלידים את הקוד הזה ולוחצים "כניסה":</li></ol>${box}הקוד בתוקף ל-24 שעות.<br><br><b>בפעמים הבאות:</b> המערכת זוכרת אותך במכשיר. במכשיר חדש – מקלידים את המייל, לוחצים "שלחו לי קוד", ומקבלים קוד חדש למייל.<br><br>שאלות? אפשר לפנות אליי בכל עת: 054-2424999.<br>${sign}</div>`;
-    text = `שלום ${u.name.split(' ')[0]},\n\nפתחתי לך משתמש במערכת NEXUS BH – מרכז הניהול של פרויקט הביוצ'אר במשק בר הדס.\n\nאיך נכנסים:\n1. פותחים ${SITE}\n2. מקלידים את המייל ${to}\n3. לוחצים "כבר קיבלתי קוד במייל"\n4. מקלידים את הקוד: ${code}\n\nהקוד בתוקף ל-24 שעות. בפעמים הבאות: מקלידים מייל, לוחצים "שלחו לי קוד".\n\nברוך איזון\nBSD Business Brokers Israel | 077-4446707 | 054-2424999`;
-  } else {
-    subject = `קוד כניסה ל-NEXUS BH: ${code}`;
-    html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px;color:#17365D">שלום ${first},<br><br>קוד הכניסה שלך למערכת <b>NEXUS BH – משק בר הדס</b>:${box}הקוד בתוקף ל-10 דקות.<br>אם לא ביקשת קוד, אפשר להתעלם מהמייל.<br>${sign}</div>`;
-    text = `שלום ${u.name.split(' ')[0]},\n\nקוד הכניסה שלך למערכת NEXUS BH: ${code}\nהקוד בתוקף ל-10 דקות.\n\nברוך איזון\nBSD Business Brokers Israel | 077-4446707`;
-  }
-  await mailer.sendMail({ from: MAIL_FROM, to, subject, html, text });
-}
-app.post('/api/login/request', async (req, res) => {
+app.get('/api/login/config', (req, res) => res.json({ googleClientId: GOOGLE_CLIENT_ID }));
+app.post('/api/login/google', async (req, res) => {
   try {
-    if (!MAIL_READY) return res.status(503).json({ error: 'mail_not_ready' });
-    const email = normEmail(req.body && req.body.email);
-    const recent = await pool.query("select count(*)::int n from login_codes where email=$1 and created_at > now() - interval '15 minutes'", [email]);
-    if (recent.rows[0].n >= 3) return res.status(429).json({ error: 'too_many' });
-    const u = await userByEmail(email);
-    if (u) await sendCode(u, String(req.body.email).trim(), false);
-    else {
-      await pool.query("insert into login_codes(email,user_id,code_hash,expires) values($1,null,'x', now())", [email]);
-    }
-    res.json({ ok: true });
-  } catch (e) { console.error('login/request', e.message); res.status(500).json({ error: 'send_failed' }); }
-});
-app.post('/api/login/verify', async (req, res) => {
-  try {
-    const email = normEmail(req.body && req.body.email); const code = String((req.body && req.body.code) || '').replace(/\D/g, '');
-    const u = await userByEmail(email);
-    if (!u) return res.status(400).json({ error: 'expired' });
-    const r = await pool.query("select id,email,user_id,code_hash,attempts from login_codes where user_id=$1 and expires > now() and used=false and attempts < 5 order by id desc", [u.id]);
-    if (!r.rows.length) return res.status(400).json({ error: 'expired' });
-    const row = r.rows.find((x) => x.code_hash === sha(x.email + ':' + code) || x.code_hash === sha(email + ':' + code));
-    if (!row) { await pool.query('update login_codes set attempts=attempts+1 where id=$1', [r.rows[0].id]); return res.status(400).json({ error: 'wrong' }); }
-    await pool.query('update login_codes set used=true where id=$1', [row.id]);
+    if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'not_ready' });
+    const cred = String((req.body && req.body.credential) || '');
+    let p;
+    try { const t = await gclient.verifyIdToken({ idToken: cred, audience: GOOGLE_CLIENT_ID }); p = t.getPayload(); }
+    catch (e) { return res.status(400).json({ error: 'bad_token' }); }
+    if (!p || !p.email || !p.email_verified) return res.status(400).json({ error: 'bad_token' });
+    const u = await userByEmail(p.email);
+    if (!u) { console.warn('login/google denied', p.email); return res.status(403).json({ error: 'not_allowed', email: p.email }); }
     const token = crypto.randomBytes(24).toString('base64url');
-    await pool.query("insert into sessions(token_hash,user_id,expires) values($1,$2, now() + interval '400 days')", [sha(token), row.user_id]);
-    await pool.query('update users set last_seen=now() where id=$1', [row.user_id]);
+    await pool.query("insert into sessions(token_hash,user_id,expires) values($1,$2, now() + interval '400 days')", [sha(token), u.id]);
+    await pool.query('update users set last_seen=now() where id=$1', [u.id]);
     res.cookie(COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 400 * 24 * 3600 * 1000 });
     res.json({ ok: true });
-  } catch (e) { console.error('login/verify', e.message); res.status(500).json({ error: 'server' }); }
+  } catch (e) { console.error('login/google', e.message); res.status(500).json({ error: 'server' }); }
 });
 
-// personal links were retired: login is by e-mail code only
+// personal links were retired: login is with Google only
 app.get('/u/:token', (req, res) => res.redirect('/'));
 
 app.get('/logout', async (req, res) => { try { if (req.cookies[COOKIE]) await pool.query('delete from sessions where token_hash=$1', [sha(req.cookies[COOKIE])]); } catch (e) {} res.clearCookie(COOKIE); res.redirect('/'); });
@@ -247,7 +212,7 @@ app.get('/api/activity', auth, async (req, res) => {
   res.json(r.rows.filter((item) => !isPrivateBilling(item)).map(({who,what,item_id,at}) => ({who,what,item_id,at})));
 });
 
-// admin (super-admin): users and e-mail invitations
+// admin (super-admin): users allowed to sign in with Google
 app.get('/api/admin/users', auth, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
   const r = await pool.query('select id,name,role,email,active,last_seen,created_at from users order by id');
@@ -255,23 +220,17 @@ app.get('/api/admin/users', auth, async (req, res) => {
 });
 app.post('/api/admin/users', auth, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-  if (!MAIL_READY) return res.status(503).json({ error: 'mail_not_ready' });
   const name = String((req.body || {}).name || '').trim().slice(0, 60);
   const email = String((req.body || {}).email || '').trim();
   if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'input' });
   if (await userByEmail(email)) return res.status(409).json({ error: 'exists' });
   const r = await pool.query("insert into users(name,role,token_hash,email,active) values($1,'member',$2,$3,true) returning id,name", [name, sha(crypto.randomBytes(24)), email]);
-  try { await sendCode(r.rows[0], email, true); } catch (e) { console.error('invite', e.message); return res.status(502).json({ error: 'send_failed', id: r.rows[0].id }); }
   await pool.query('insert into activity(who,what) values($1,$2)', [req.user.name, 'הוסיף משתמש: ' + name]);
   res.json({ ok: true });
 });
-app.post('/api/admin/users/:id/invite', auth, async (req, res) => {
+app.post('/api/admin/users/:id/activate', auth, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
-  if (!MAIL_READY) return res.status(503).json({ error: 'mail_not_ready' });
-  const r = await pool.query('select id,name,email,active from users where id=$1', [+req.params.id]);
-  const u = r.rows[0]; if (!u || !u.email) return res.status(404).json({ error: 'nf' });
-  await pool.query('update users set active=true where id=$1', [u.id]);
-  try { await sendCode(u, u.email.split(',')[0].trim(), true); } catch (e) { return res.status(502).json({ error: 'send_failed' }); }
+  await pool.query('update users set active=true where id=$1', [+req.params.id]);
   res.json({ ok: true });
 });
 app.post('/api/admin/users/:id/block', auth, async (req, res) => {
