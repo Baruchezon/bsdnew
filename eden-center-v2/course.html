@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- גרסה 6.0 | 20 בדצמבר 2026, 12:05 -->
+<!-- גרסה 7.0 | 20 בדצמבר 2026, 12:05 -->
 <html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>קורס מדריכי שחיית תינוקות</title>
@@ -121,7 +121,7 @@ const COURSE='קורס הכשרת מדריכי שחיית תינוקות';let se
 const key=()=>[nm.value.trim(),ph.value.trim(),bg.value].join('|');
 const save=async()=>{const k=key();if(k===sent)return true;sent=k;
  try{const r=await fetch('https://eden-center-crm.onrender.com/api/public/leads',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({name:nm.value.trim(),phone:ph.value.trim(),subject:COURSE,message:`הרשמה ל${COURSE} ופעוטות, פתיחה 08/01/2027.`+(bg.value?` רקע: ${bg.value}.`:'')+' הגיע מדף הנחיתה של הקורס.',sourcePage:location.origin+location.pathname})});
+  body:JSON.stringify({name:nm.value.trim()+" (קורס שחיית תינוקות)",phone:ph.value.trim(),subject:COURSE,message:`הרשמה ל${COURSE} ופעוטות, פתיחה 08/01/2027.`+(bg.value?` רקע: ${bg.value}.`:'')+' הגיע מדף הנחיתה של הקורס.',sourcePage:location.origin+location.pathname})});
   if(r.ok)return true}catch{}
  sent='';return false};
 const bad=()=>{const n=okN(),p=okP();nm.setAttribute('aria-invalid',!n);ph.setAttribute('aria-invalid',!p);
