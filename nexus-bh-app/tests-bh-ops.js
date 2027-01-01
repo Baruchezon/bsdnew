@@ -1,0 +1,28 @@
+'use strict';
+const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs');
+const {activeSeconds,allowedAdmin,documentMeta}=require('./bh-ops');
+let n=0;const eq=(a,b)=>{assert.deepStrictEqual(a,b);n++;};
+eq(activeSeconds('2027-01-01T08:00:00Z','2027-01-01T08:01:00Z'),60);
+eq(activeSeconds('2027-01-01T08:00:00Z','2027-01-01T08:01:31Z'),0);
+eq(activeSeconds('2027-01-01T08:00:00Z','2027-01-01T07:00:00Z'),0);
+eq(allowedAdmin({id:1,role:'admin'}),true);eq(allowedAdmin({id:0,role:'admin',sync:true}),false);eq(allowedAdmin({id:2,role:'member'}),false);
+eq(documentMeta({data:{author:'Writer',uploaded_by:'Unverified'}}).uploader,null);
+eq(documentMeta({data:{signed_by:'Signer'}}).signed_by,'Signer');
+const source=fs.readFileSync('public/app.js','utf8').replace(/^boot\(\);$/m,'');
+const ctx=vm.createContext({console,Date,Intl,setTimeout,clearTimeout,setInterval,clearInterval,document:{querySelector:()=>null},window:{},location:{hash:'#library'}});
+vm.runInContext(source,ctx);
+function js(code){return vm.runInContext(code,ctx)}
+js("S.me={role:'admin'}; S.items=[{id:1,type:'document',visibility:'all',data:{title:'New file',author:'Author A'},document_meta:{author:'Author A',uploader:'Upload A',uploaded_at:'2027-01-01T07:00:00Z'}},{id:2,type:'document',visibility:'internal',data:{title:'Old file'},document_meta:{ingested_at:'2026-12-10T07:00:00Z'}}]");
+eq(js("dateMatches(S.items[0],Date.parse('2027-01-01T08:00:00Z'))"),true);
+js("S.libRange='1'");eq(js("dateMatches(S.items[0],Date.parse('2027-01-01T08:00:00Z'))"),true);
+eq(js("dateMatches(S.items[1],Date.parse('2027-01-01T08:00:00Z'))"),false);
+js("S.libRange='custom';S.libFrom='2027-01-01';S.libTo='2027-01-01'");eq(js("dateMatches(S.items[0])"),true);eq(js("dateMatches(S.items[1])"),false);
+eq(js("ilDay('2026-12-31T22:15:00Z')"),'2027-01-01');
+js("S.libRange='all';S.libAuthor='Author A'");
+eq(js("vLibrary().includes('New file')"),true);eq(js("vLibrary().includes('Old file')"),false);
+js("S.libAuthor='הכול';S.libUploader='Upload A'");
+eq(js("vLibrary().includes('New file')"),true);eq(js("vLibrary().includes('Old file')"),false);
+eq(js("docPeople(S.items[1]).includes('לא אומת')"),true);
+eq(js("vDoc(2).includes('בדיקה לפני העברה למשותף')"),true);
+js("S.me={role:'member'}");eq(js("vAudit().includes('למנהל בלבד')"),true);eq(js("vDoc(2).includes('בדיקה לפני העברה למשותף')"),false);
+console.log(n+' unit and UI assertions passed');
