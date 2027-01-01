@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { Pool } = require('pg');
 const { OAuth2Client } = require('google-auth-library');
+const { activeSeconds, allowedAdmin, documentMeta, redactActivity } = require('./bh-ops');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 5 });
 const SYNC_KEY = process.env.SYNC_KEY || '';
@@ -53,6 +54,7 @@ app.post('/api/login/google', async (req, res) => {
     const token = crypto.randomBytes(24).toString('base64url');
     await pool.query("insert into sessions(token_hash,user_id,expires) values($1,$2, now() + interval '400 days')", [sha(token), u.id]);
     await pool.query('update users set last_seen=now() where id=$1', [u.id]);
+    await recordAccess(u.id, sha(token), 'login').catch(e=>console.error('BH audit login:',e.message));
     res.cookie(COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 400 * 24 * 3600 * 1000 });
     res.json({ ok: true });
   } catch (e) { console.error('login/google', e.message); res.status(500).json({ error: 'server' }); }
@@ -61,7 +63,7 @@ app.post('/api/login/google', async (req, res) => {
 // personal links were retired: login is with Google only
 app.get('/u/:token', (req, res) => res.redirect('/'));
 
-app.get('/logout', async (req, res) => { try { if (req.cookies[COOKIE]) await pool.query('delete from sessions where token_hash=$1', [sha(req.cookies[COOKIE])]); } catch (e) {} res.clearCookie(COOKIE); res.redirect('/'); });
+app.get('/logout', async (req, res) => { try { if (req.cookies[COOKIE]) { const u=await userFromToken(req.cookies[COOKIE]); if(u) await recordAccess(u.id,sha(req.cookies[COOKIE]),'logout').catch(()=>{}); await pool.query('delete from sessions where token_hash=$1', [sha(req.cookies[COOKIE])]); } } catch (e) {} res.clearCookie(COOKIE); res.redirect('/'); });
 
 async function auth(req, res, next) {
   try {
@@ -77,6 +79,87 @@ async function auth(req, res, next) {
   } catch (e) { res.status(500).json({ error: 'server' }); }
 }
 const isAdmin = (req) => req.user && req.user.role === 'admin';
+// Audit is deliberately separate from customer content and the existing activity feed.
+let opsReady;
+function ensureOps(){
+  if(!opsReady)opsReady=pool.query(`create table if not exists bh_access_events (
+      id bigserial primary key,user_id integer not null,session_hash text not null,
+      kind text not null check(kind in ('login','visit','active','logout')),
+      active_seconds integer not null default 0 check(active_seconds between 0 and 60),
+      at timestamptz not null default now());
+    create index if not exists bh_access_events_user_at on bh_access_events(user_id,at desc);
+    create index if not exists bh_access_events_session_at on bh_access_events(session_hash,at desc);
+    create table if not exists bh_document_share_requests (
+      id bigserial primary key,item_id integer not null,requested_by integer not null,
+      source_updated_at timestamptz not null,source_ext_key text,requested_at timestamptz not null default now(),
+      status text not null default 'pending_review',review_note text);
+    create unique index if not exists bh_share_request_once on bh_document_share_requests(item_id,source_updated_at) where status='pending_review';`).catch(e=>{opsReady=undefined;throw e;});
+  return opsReady;
+}
+async function recordAccess(uid, session, kind){
+  await ensureOps();
+  const c=await pool.connect();
+  try {
+    await c.query('begin');
+    // Serialize touches for this session; no raw token is stored or returned.
+    await c.query('select pg_advisory_xact_lock(hashtext($1))',[session]);
+    const old=(await c.query('select kind,at from bh_access_events where session_hash=$1 and user_id=$2 order by id desc limit 1',[session,uid])).rows[0];
+    const now=new Date().toISOString();
+    const delta=old?(Date.parse(now)-Date.parse(old.at))/1000:Infinity;
+    // Frequent tabs do not inflate duration or database traffic.
+    if((kind==='visit'||kind==='active') && old && delta<45){await c.query('commit');return;}
+    const seconds=kind==='active' && old && ['visit','active','login'].includes(old.kind)?activeSeconds(old.at,now):0;
+    await c.query('insert into bh_access_events(user_id,session_hash,kind,active_seconds,at) values($1,$2,$3,$4,$5)',[uid,session,kind,seconds,now]);
+    await c.query('commit');
+  }catch(e){await c.query('rollback').catch(()=>{});throw e;}finally{c.release();}
+}
+app.post('/api/session/activity',auth,async(req,res)=>{
+  if(req.user.sync) return res.status(403).json({error:'user_only'});
+  const kind=req.body?.kind;
+  if(!['visit','active'].includes(kind))return res.status(400).json({error:'input'});
+  try{await recordAccess(req.user.id,sha(req.cookies[COOKIE]),kind);res.json({ok:true});}
+  catch(e){console.error('BH audit:',e.message);res.status(503).json({error:'audit_unavailable'});}
+});
+app.get('/api/admin/activity',auth,async(req,res)=>{
+  if(!allowedAdmin(req.user))return res.status(403).json({error:'admin'});
+  try{
+    await ensureOps();
+    const days=[1,3,7,30].includes(+req.query.days)?+req.query.days:7;
+    const uid=req.query.user_id?Number(req.query.user_id):null;
+    if(uid!==null&&(!Number.isSafeInteger(uid)||uid<=0))return res.status(400).json({error:'input'});
+    const users=(await pool.query(`select u.id,u.name,u.active,u.last_seen,
+      count(e.id) filter(where e.kind='login')::int as logins,
+      count(e.id) filter(where e.kind='visit')::int as visits,
+      coalesce(sum(e.active_seconds),0)::int as active_seconds,
+      max(e.at) as recorded_last_activity
+      from users u left join bh_access_events e on e.user_id=u.id and e.at >= now()-($1::int*interval '1 day')
+      where ($2::int is null or u.id=$2) group by u.id,u.name,u.active,u.last_seen order by u.name`,[days,uid])).rows;
+    const events=(await pool.query(`select u.name as who,e.kind,e.active_seconds,e.at from bh_access_events e join users u on e.user_id=u.id where e.at>=now()-($1::int*interval '1 day') and ($2::int is null or e.user_id=$2) order by e.at desc limit 250`,[days,uid])).rows;
+    const actions=(await pool.query(`select a.who,a.what,a.item_id,a.at,i.type,i.data,i.ext_key from activity a left join items i on i.id=a.item_id where a.at>=now()-($1::int*interval '1 day') and ($2::int is null or a.who=(select name from users where id=$2)) order by a.at desc limit 250`,[days,uid])).rows.filter(x=>!isPrivateBilling(x)).map(redactActivity);
+    const files=(await pool.query(`select id,visibility,data,created_by,created_at,updated_at from items where type='document' and created_at>=now()-($1::int*interval '1 day') and ($2::int is null or created_by=(select name from users where id=$2)) order by created_at desc limit 250`,[days,uid])).rows.filter(x=>!isPrivateBilling({...x,type:'document'})).map(x=>({id:x.id,title:x.data?.title,created_by:x.created_by,visibility:x.visibility,...documentMeta(x)}));
+    res.json({days,users,events,actions,files,coverage:'מדידת כניסה ופעילות החל מהפעלת הגרסה; משך פעיל משוער בלבד, ללא זמן בחלון לא פעיל. רישומי עבר אינם מדידת משך.'});
+  }catch(e){console.error('BH audit read:',e.message);res.status(503).json({error:'audit_unavailable'});}
+});
+app.get('/api/admin/share-requests',auth,async(req,res)=>{
+  if(!allowedAdmin(req.user))return res.status(403).json({error:'admin'});
+  await ensureOps();
+  const r=await pool.query('select id,item_id,source_updated_at,requested_at,status,review_note from bh_document_share_requests order by requested_at desc limit 100');
+  res.json(r.rows);
+});
+app.post('/api/admin/share-requests',auth,async(req,res)=>{
+  if(!allowedAdmin(req.user))return res.status(403).json({error:'admin'});
+  const id=Number(req.body?.item_id);
+  if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({error:'input'});
+  await ensureOps();
+  const item=(await pool.query('select id,type,visibility,data,ext_key,updated_at from items where id=$1',[id])).rows[0];
+  if(!item||item.type!=='document'||item.visibility!=='internal'||isPrivateBilling(item))return res.status(404).json({error:'nf'});
+  // A request is NOT permission to publish; a qualified source/ACL review precedes an explicit per-file confirmation.
+  const r=await pool.query(`insert into bh_document_share_requests(item_id,requested_by,source_updated_at,source_ext_key)
+     values($1,$2,$3,$4) on conflict(item_id,source_updated_at) where status='pending_review' do nothing returning id`,[id,req.user.id,item.updated_at,item.ext_key]);
+  if(r.rows.length)await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)',[req.user.name,'ביקש בדיקה לפני שיתוף',id]);
+  res.json({ok:true,status:'pending_review',message:'המסמך נשאר פרטי עד בדיקת תוכן והרשאות ואישור פרטני.'});
+});
+
 
 // Exclude BSD's own billing records from project views, without deleting originals.
 function isPrivateBilling(item){
@@ -132,13 +215,15 @@ app.get('/api/items', auth, async (req, res) => {
   const r = await pool.query(`select i.id,i.type,i.visibility,(i.data - 'fulltext') as data,i.ext_key,i.created_by,i.created_at,i.updated_at,
      (select count(*) from comments c where c.item_id=i.id)::int as comments
      from items i where ${where} order by i.id`, params);
-  res.json(r.rows.filter((item) => !isPrivateBilling(item)));
+  res.json(r.rows.filter((item) => !isPrivateBilling(item)).map(item => item.type==='document' ? {...item,document_meta:documentMeta(item)} : item));
 });
 
 function cleanData(d) { return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {}; }
 
 app.post('/api/items', auth, async (req, res) => {
+  SEARCH_CACHE.at=0;
   const { type, data } = req.body || {};
+  if(data&&!req.user.sync) for(const k of ['uploaded_by_verified','uploaded_by','uploaded_at','drive_created_at','drive_revision']) delete data[k];
   if (isPrivateBilling({type, data})) return res.status(400).json({ error: 'private_billing' });
   if (!TYPES.includes(type)) return res.status(400).json({ error: 'type' });
   const vis = isAdmin(req) && req.body.visibility === 'internal' ? 'internal' : 'all';
@@ -153,10 +238,15 @@ app.put('/api/items/:id', auth, async (req, res) => {
   const cur = await pool.query('select * from items where id=$1', [id]);
   const it = cur.rows[0];
   if (!it || isPrivateBilling(it) || (it.visibility === 'internal' && !isAdmin(req))) return res.status(404).json({ error: 'nf' });
-  const data = { ...it.data, ...cleanData(req.body.data) };
+  const incoming=cleanData(req.body.data);
+  if(!req.user.sync) for(const k of ['uploaded_by_verified','uploaded_by','uploaded_at','drive_created_at','drive_revision']) delete incoming[k];
+  const data = { ...it.data, ...incoming };
   if (isPrivateBilling({...it, data})) return res.status(400).json({ error: 'private_billing' });
   let vis = it.visibility;
-  if (isAdmin(req) && ['all', 'internal'].includes(req.body.visibility)) vis = req.body.visibility;
+  if (isAdmin(req) && ['all', 'internal'].includes(req.body.visibility)) {
+    if (it.type==='document' && it.visibility==='internal' && req.body.visibility==='all') return res.status(409).json({error:'private_share_requires_review'});
+    vis = req.body.visibility;
+  }
   const r = await pool.query('update items set data=$1, visibility=$2, updated_at=now() where id=$3 returning *', [data, vis, id]);
   await pool.query('insert into activity(who,what,item_id) values($1,$2,$3)', [req.user.name, 'עדכן ' + (data.title || it.type), id]);
   res.json(r.rows[0]);
@@ -170,6 +260,7 @@ app.delete('/api/items/:id', auth, async (req, res) => {
 
 // bulk upsert by ext_key (sync)
 app.post('/api/bulk', auth, async (req, res) => {
+  SEARCH_CACHE.at=0;
   if (!isAdmin(req)) return res.status(403).json({ error: 'admin' });
   const list = Array.isArray(req.body.items) ? req.body.items : [];
   let n = 0;
@@ -177,7 +268,7 @@ app.post('/api/bulk', auth, async (req, res) => {
     if (!TYPES.includes(x.type) || !x.ext_key || isPrivateBilling(x)) continue;
     const vis = x.visibility === 'internal' ? 'internal' : 'all';
     await pool.query(`insert into items(type,visibility,data,ext_key,created_by) values($1,$2,$3,$4,$5)
-      on conflict (ext_key) do update set type=excluded.type, visibility=excluded.visibility,
+      on conflict (ext_key) do update set type=excluded.type, visibility=case when items.visibility='internal' then 'internal' else excluded.visibility end,
       data = case when $6::boolean and items.data ? 'status' then excluded.data || jsonb_build_object('status', items.data->'status') else excluded.data end,
       updated_at=now()`, [x.type, vis, cleanData(x.data), x.ext_key, req.user.name, !!req.body.keepStatus]);
     n++;
@@ -316,7 +407,7 @@ async function searchDocs() {
   const r = await pool.query("select i.id,i.visibility,i.data,i.type,i.ext_key,i.updated_at, coalesce(i.data->>'fulltext', t.body, '') as body from items i left join doc_text t on t.ext_key=i.ext_key where i.type='document'");
   SEARCH_CACHE.docs = r.rows.filter((x) => !isPrivateBilling(x)).map((x) => {
     const d = x.data || {};
-    const meta = [d.title, d.doc_type, d.author, d.org, d.recipients, d.from, d.to, d.purpose, d.category, (d.topics || []).join(' '), d.date, d.summary, d.meaning,
+    const meta = [d.title, d.doc_type, d.author, d.org, d.recipients, d.from, d.to, d.signed_by, d.uploaded_by_verified===true?d.uploaded_by:null, d.purpose, d.category, (d.topics || []).join(' '), d.date, d.summary, d.meaning,
       (d.numbers || []).map((n) => n.join(' ')).join(' · '), (d.flags || []).join(' · '), (d.actions || []).join(' · ')].filter(Boolean).join('\n');
     const raw = meta + '\n' + x.body;
     return { id: x.id, visibility: x.visibility, title: d.title || '', raw, norm: sNorm(raw), ntitle: sNorm(d.title), hasBody: !!x.body };
@@ -365,5 +456,5 @@ app.get('/healthz', async (req, res) => { try { await pool.query('select 1'); re
 app.use(express.static(path.join(__dirname, 'public'), { index: false, maxAge: '5m' }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-const port = process.env.PORT || 10000;
-app.listen(port, () => { console.log('NEXUS BH on', port); void releaseInfo(); });
+module.exports = app;
+if (require.main===module) { const port=process.env.PORT||10000; app.listen(port,()=>{console.log('NEXUS BH on',port);void releaseInfo();}); }
