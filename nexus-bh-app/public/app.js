@@ -8,7 +8,7 @@ function releaseLabel(release) {
   const time = d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Jerusalem'});
   return {version:String(release.version||'לא זמין'),updated:date+' · '+time};
 }
-const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', mailQ: '', mailDir: 'הכול', mailMode: 'threads', mailScroll: 0, mailTarget: null, askQ: '', calM: null };
+const S = { me: null, items: [], act: [], libCat: 'הכול', libQ: '', libDir: 'הכול', libTopic: 'הכול', libOrg: 'הכול', libType: 'הכול', libSort: 'date', libRange:'all', libFrom:'',libTo:'',libAuthor:'הכול',libUploader:'הכול',auditDays:7,auditUser:'', mailQ: '', mailDir: 'הכול', mailMode: 'threads', mailScroll: 0, mailTarget: null, askQ: '', calM: null };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
@@ -23,7 +23,24 @@ const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const daysTo = (s) => { const d = parseDate(s); if (!d) return null; const x = new Date(d); x.setHours(0, 0, 0, 0); return Math.round((x - today()) / 864e5); };
 const ils = (n) => `<span dir="ltr">${n < 0 ? '-' : ''}${Math.round(Math.abs(n)).toLocaleString('en-US')}</span> ₪`;
 const mil = (n) => `<span dir="ltr">${n < 0 ? '-' : ''}${(Math.abs(n) / 1e6).toFixed(2)}</span> מ' ₪`;
-const intBadge = (i) => (i.visibility === 'internal' ? '<span class="badge-int">פנימי · רק ברוך</span>' : '');
+const intBadge = (i) => (i.visibility === 'internal' ? '<span class="badge-int">פרטי · מנהל בלבד</span>' : '');
+const documentVisibility = i=>i.visibility==='internal'?'פרטי · מנהל בלבד':'משותף · למורשי המערכת בלבד';
+const dm=i=>i.document_meta||{};
+const entryTime=i=>dm(i).uploaded_at||dm(i).ingested_at||i.created_at||'';
+function entryInfo(i){const m=dm(i);return (m.uploaded_at?'הועלה: '+fmtDT(m.uploaded_at):m.ingested_at?'נקלט: '+fmtDT(m.ingested_at):'מועד קליטה לא אומת');}
+function ilDay(value){const d=parseDate(value);if(!d)return '';const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const getPart=t=>parts.find(x=>x.type===t)?.value;return getPart('year')+'-'+getPart('month')+'-'+getPart('day');}
+function dateMatches(i, now=Date.now()){const v=entryTime(i),d=parseDate(v);if(S.libRange==='all')return true;if(!d)return false;if(S.libRange==='custom'){const day=ilDay(d);return (!S.libFrom||day>=S.libFrom)&&(!S.libTo||day<=S.libTo);}return +d<=now&&+d>=now-Number(S.libRange)*86400000;}
+function docPeople(i){const m=dm(i),d=D(i);return '<div class="muted" style="font-size:.88rem">מחבר: '+esc(m.author||d.author||'לא אומת')+' · חתום: '+esc(m.signed_by||'לא אומת')+' · מעלה: '+esc(m.uploader||'לא אומת')+'<br>'+esc(entryInfo(i))+' · '+esc(documentVisibility(i))+'</div>';}
+let activityTimer, lastInteraction=0, lastTouch=0;
+function startActivity(){
+  clearInterval(activityTimer);lastInteraction=Date.now();
+  const seen=()=>{if(!document.hidden)lastInteraction=Date.now();};
+  if(!startActivity.bound){for(const e of ['pointerdown','keydown','scroll','touchstart'])document.addEventListener(e,seen,{passive:true});startActivity.bound=true;}
+  const send=kind=>{lastTouch=Date.now();api('/api/session/activity',{method:'POST',body:{kind}}).catch(()=>{});};
+  send('visit');
+  activityTimer=setInterval(()=>{const n=Date.now();if(!document.hidden&&n-lastInteraction<=75000&&n-lastTouch>=60000)send('active');},60000);
+}
+
 const list = (arr) => (arr && arr.length ? '<ul>' + arr.map((x) => '<li>' + nl(x) + '</li>').join('') + '</ul>' : '');
 
 async function api(path, opt = {}) {
@@ -77,7 +94,8 @@ async function boot() {
   $('#addBtn').onclick = () => openAdd();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   if (isAdmin()) $('#side').insertAdjacentHTML('beforeend', '');
-  if (isAdmin()) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i><svg class="ni"><use href="#i-users"/></svg></i>משתמשים</a>');
+  if (isAdmin()&&!document.querySelector('[data-r=users]')) document.querySelector('.side-foot').insertAdjacentHTML('beforebegin', '<a href="#users" data-r="users"><i><svg class="ni"><use href="#i-users"/></svg></i>משתמשים</a><a href="#audit" data-r="audit"><i><svg class="ni"><use href="#i-clock"/></svg></i>פעילות משתמשים</a>');
+  startActivity();
   await load();
   window.addEventListener('hashchange', route);
   route();
@@ -97,7 +115,7 @@ function startClock() {
 /* ---------- router ---------- */
 const ROUTES = {
   home: vHome, alerts: vAlerts, library: vLibrary, doc: vDoc, mail: vMail, mailt: vMailThread, zvi: vZvi, meetings: vMeetings, meeting: vMeeting,
-  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, ask: vAsk, calendar: vCalendar, task: vTask,
+  tasks: vTasks, compare: vCompare, cmp: vCmp, calc: vCalc, advice: vAdvice, timeline: vTimeline, contacts: vContacts, guide: vGuide, users: vUsers, audit: vAudit, ask: vAsk, calendar: vCalendar, task: vTask,
 };
 function route() {
   const [r, id] = (location.hash.slice(1) || 'home').split('/');
@@ -129,8 +147,8 @@ function upcomingMeetings() { return byType('meeting').filter((m) => (daysTo(D(m
 function sortDate(arr) { return arr.sort((a, b) => (parseDate(D(b).date) || 0) - (parseDate(D(a).date) || 0)); }
 function docRow(i) {
   const d = D(i);
-  return `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(d.date)}</div><div class="body">
-  <b>${esc(d.title)} ${intBadge(i)}</b>${d.author ? `<div style="font-size:.85rem">✍ ${esc(d.author)}${d.recipients ? ' ← אל: ' + esc(d.recipients) : ''}</div>` : ''}<div class="muted">${esc(d.purpose || (d.summary ? d.summary.split('\n')[0].slice(0, 190) : ''))}</div>
+  return `<div class="row card click" style="margin-bottom:8px" onclick="location.hash='doc/${i.id}'"><div class="date">${fmtD(entryTime(i))||"לא אומת"}</div><div class="body">
+  <b>${esc(d.title)} ${intBadge(i)}</b>${docPeople(i)}${d.author ? `<div style="font-size:.85rem">✍ ${esc(d.author)}${d.recipients ? ' ← אל: ' + esc(d.recipients) : ''}</div>` : ''}<div class="muted">${esc(d.purpose || (d.summary ? d.summary.split('\n')[0].slice(0, 190) : ''))}</div>
   <div style="margin-top:5px">${d.doc_type ? `<span class="tag gray">${esc(d.doc_type)}</span>` : ''}<span class="tag">${esc(d.category)}</span>${(d.topics || []).slice(0, 3).map((t) => `<span class="tag green">${esc(t)}</span>`).join('')}${d.direction ? `<span class="tag ${d.direction === 'התקבל' ? 'orange' : d.direction === 'נשלח' ? 'green' : 'gray'}">${esc(d.direction)}</span>` : ''}${d.from ? `<span class="tag gray">${esc(d.from)}</span>` : ''}${i.comments ? `<span class="tag">💬 ${i.comments}</span>` : ''}</div></div></div>`;
 }
 
@@ -304,20 +322,24 @@ function vLibrary() {
   const docs = byType('document');
   const cnt = (f) => { const m = {}; docs.forEach((d) => [].concat(f(D(d)) || []).forEach((v) => { if (v) m[v] = (m[v] || 0) + 1; })); return m; };
   const cats = cnt((d) => d.category), topics = cnt((d) => d.topics), orgs = cnt((d) => d.org), types = cnt((d) => d.doc_type);
+  const authors=Object.create(null),uploaders=Object.create(null);for(const i of docs){const a=dm(i).author||D(i).author||'לא אומת', u=dm(i).uploader||'לא אומת';authors[a]=(authors[a]||0)+1;uploaders[u]=(uploaders[u]||0)+1;}
   const order = (byKey('set-cats') && D(byKey('set-cats')).order) || Object.keys(cats);
   const q = S.libQ.trim();
   let f = docs.filter((d) => { const x = D(d); return (S.libCat === 'הכול' || x.category === S.libCat) && (S.libDir === 'הכול' || x.direction === S.libDir)
-    && (S.libTopic === 'הכול' || (x.topics || []).includes(S.libTopic)) && (S.libOrg === 'הכול' || x.org === S.libOrg) && (S.libType === 'הכול' || x.doc_type === S.libType); });
+    && (S.libTopic === 'הכול' || (x.topics || []).includes(S.libTopic)) && (S.libOrg === 'הכול' || x.org === S.libOrg) && (S.libType === 'הכול' || x.doc_type === S.libType) && (S.libAuthor==='הכול'||(dm(d).author||x.author||'לא אומת')===S.libAuthor) && (S.libUploader==='הכול'||(dm(d).uploader||'לא אומת')===S.libUploader) && dateMatches(d); });
   const SR = q && S.sr && S.sr.q === q ? S.sr : null;
   if (q) { if (SR) { const m = new Map(SR.results.map((r, k) => [r.id, k])); f = f.filter((d) => m.has(d.id)); f.sort((x, y) => m.get(x.id) - m.get(y.id)); } else f = []; }
-  if (!q) { if (S.libSort === 'date') sortDate(f); else f.sort((a, b) => String(D(a).title).localeCompare(String(D(b).title), 'he')); }
+  if (!q) { if (S.libSort === 'date') f.sort((a,b)=>(parseDate(entryTime(b))||0)-(parseDate(entryTime(a))||0)); else f.sort((a, b) => String(D(a).title).localeCompare(String(D(b).title), 'he')); }
   const sel = (key, label, m) => `<select onchange="S.${key}=this.value;route()"><option value="הכול">${label}: הכול</option>${Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<option ${S[key] === k ? 'selected' : ''} value="${esc(k)}">${esc(k)} (${n})</option>`).join('')}</select>`;
-  const anyF = S.libCat !== 'הכול' || S.libDir !== 'הכול' || S.libTopic !== 'הכול' || S.libOrg !== 'הכול' || S.libType !== 'הכול' || q;
-  return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים ומיילים, מקוטלגים לפי סוג, נושא, מי כתב, למי ולמה. לחיצה על מסמך פותחת אותו בפורמט קבוע.</p>
+  const anyF = S.libCat !== 'הכול' || S.libDir !== 'הכול' || S.libTopic !== 'הכול' || S.libOrg !== 'הכול' || S.libType !== 'הכול' || S.libAuthor!=='הכול'||S.libUploader!=='הכול'||S.libRange!=='all'||q;
+  return `<h1>ספריית מסמכים</h1><p class="muted">${docs.length} מסמכים, מקוטלגים לפי סוג, נושא, מי כתב, למי ולמה. לחיצה על מסמך פותחת אותו בפורמט קבוע.</p>
   <div class="flex"><input class="search" placeholder='חיפוש בכל הטקסט של כל המסמכים: מילה, שם, מספר, או צירוף מדויק במירכאות "דמי קליטה"' value="${esc(S.libQ)}" oninput="S.libQ=this.value;clearTimeout(window._lq);window._lq=setTimeout(()=>{route();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">
-  ${anyF ? `<button class="btn ghost sm" onclick="S.libCat=S.libDir=S.libTopic=S.libOrg=S.libType='הכול';S.libQ='';route()">ניקוי סינון</button>` : ''}</div>
+  ${anyF ? `<button class="btn ghost sm" onclick="S.libCat=S.libDir=S.libTopic=S.libOrg=S.libType='הכול';S.libQ='';S.libRange='all';S.libFrom=S.libTo='';S.libAuthor=S.libUploader='הכול';route()">ניקוי סינון</button>` : ''}</div>
   <div class="chips">${['הכול', ...order.filter((c) => cats[c])].map((c) => `<button class="chip ${S.libCat === c ? 'on' : ''}" onclick="S.libCat='${esc(c)}';route()">${esc(c)}<b>${c === 'הכול' ? docs.length : cats[c]}</b></button>`).join('')}</div>
-  <div class="selrow">${sel('libTopic', 'נושא', topics)}${sel('libOrg', 'מי הכין', orgs)}${sel('libType', 'סוג מסמך', types)}
+  <div class="chips" aria-label="תקופת העלאה או קליטה">${[['all','כל התקופות'],['1','24 שעות'],['3','3 ימים'],['7','שבוע'],['30','חודש'],['custom','טווח מותאם']].map(([v,l])=>`<button class="chip ${S.libRange===v?'on':''}" onclick="S.libRange='${v}';route()">${l}</button>`).join('')}</div>
+  ${S.libRange==='custom'?`<div class="selrow"><label>מתאריך <input type="date" value="${esc(S.libFrom)}" onchange="S.libFrom=this.value;route()"></label><label>עד תאריך <input type="date" value="${esc(S.libTo)}" onchange="S.libTo=this.value;route()"></label></div>`:''}
+  <p class="muted">סינון לפי מועד העלאה מאומת; כשאינו קיים לפי מועד קליטה, המסומן בנפרד.</p>
+  <div class="selrow">${sel('libAuthor','מחבר',authors)}${sel('libUploader','מעלה',uploaders)}${sel('libTopic', 'נושא', topics)}${sel('libOrg', 'מי הכין', orgs)}${sel('libType', 'סוג מסמך', types)}
   <select onchange="S.libDir=this.value;route()">${[['הכול', 'כיוון: הכול'], ['נשלח', 'שלחנו'], ['התקבל', 'קיבלנו'], ['פנימי', 'פנימי']].map(([v, l]) => `<option value="${v}" ${S.libDir === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <select onchange="S.libSort=this.value;route()"><option value="date" ${S.libSort === 'date' ? 'selected' : ''}>מיון: לפי תאריך</option><option value="abc" ${S.libSort === 'abc' ? 'selected' : ''}>מיון: לפי שם</option></select></div>
   <p class="muted">${q ? (SR ? `${f.length} מסמכים נמצאו עבור "${esc(q)}" – החיפוש עבר על הטקסט המלא של כל מסמך` : 'מחפש בכל המסמכים…') : f.length + ' מסמכים'}</p>
@@ -327,7 +349,7 @@ function vLibrary() {
 function searchRow(i, SR) {
   const r = SR.results.find((x) => x.id === i.id) || { snippets: [] }; const d = D(i);
   const hl2 = (t) => { let h = esc(t); (SR.needles || []).forEach((n) => { if (n.length > 1) h = h.split(esc(n)).join('<mark>' + esc(n) + '</mark>'); }); return h; };
-  return `<div class="card click doc-row" onclick="location.hash='doc/${i.id}'" style="margin-bottom:10px"><div class="flex"><b>${esc(d.title)} ${intBadge(i)}</b><span class="sp"></span><span class="muted">${fmtD(d.date)}</span></div>
+  return `<div class="card click doc-row" onclick="location.hash='doc/${i.id}'" style="margin-bottom:10px"><div class="flex"><b>${esc(d.title)} ${intBadge(i)}</b><span class="sp"></span><span class="muted">${fmtD(entryTime(i))}</span></div>${docPeople(i)}
   <div style="font-size:.85rem">${d.author ? '✍ ' + esc(d.author) : ''}${d.doc_type ? ' · ' + esc(d.doc_type) : ''}</div>
   ${r.snippets.map((s) => `<div class="snip">${hl2(s)}</div>`).join('')}</div>`;
 }
@@ -427,7 +449,7 @@ function vDoc(id) {
   <div class="flex docbtns">${driveId(d) ? `<button class="btn" onclick="togglePreview('${driveId(d)}')">👁 צפייה במסמך</button><a class="btn ghost" href="https://drive.google.com/uc?export=download&id=${driveId(d)}" target="_blank" rel="noopener">⬇ הורדת הקובץ המקורי</a>` : d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">פתיחת המקור ↗</a>` : ''}
   ${d.mail && isAdmin() ? `<a class="btn ghost" href="${esc(d.mail)}" target="_blank" rel="noopener">במייל ↗</a>` : ''}
   <button class="btn ghost" onclick="printDoc(${i.id})">🖨 הדפסה</button><button class="btn ghost" onclick="pdfDoc(${i.id})">📄 הורדה כ-PDF</button>
-  ${isAdmin() ? `<button class="btn ghost" onclick="editItem(${i.id})">✎ עריכה</button>` : ''}</div></div>
+  ${isAdmin() ? `<button class="btn ghost" onclick="editItem(${i.id})">✎ עריכה</button>` : ''}${isAdmin()&&i.visibility==='internal'?`<button class="btn" onclick="requestShareReview(${i.id})">בדיקה לפני העברה למשותף</button>`:''}</div></div>${docPeople(i)}
   ${(() => { const th = byType('email').find((e) => (D(e).related || []).includes(i.ext_key)); return th ? `<div class="mail-rel" style="margin-top:8px"><a class="btn ghost sm" href="#mailt/${th.id}">✉ ההתכתבות המלאה במייל (${D(th).count || 1}) ←</a></div>` : ''; })()}
   <div id="pv"></div>
   <div class="catalog"><div><span>סוג מסמך</span><b>${esc(d.doc_type || '—')}</b></div><div><span>מי כתב</span><b>${esc(d.author || d.from || '—')}</b></div><div><span>גוף</span><b>${esc(d.org || '—')}</b></div>
@@ -587,6 +609,26 @@ function vContacts() {
   return `<div class="flex"><h1>אנשי קשר</h1><span class="sp"></span><button class="btn" onclick="openAdd('contact')">＋ איש קשר</button></div>${sides.map((s) => `<h2 style="margin-top:14px">${esc(s)}</h2><div class="grid g3">${cs.filter((c) => D(c).org === s).map((c) => { const d = D(c); return `<div class="card"><b>${esc(d.name)} ${intBadge(c)}</b><div class="muted">${esc(d.role || '')}</div>${d.phone ? `<div><a href="tel:${esc(d.phone)}">${esc(d.phone)}</a> · <a href="https://wa.me/972${esc(d.phone.replace(/\D/g, '').replace(/^0/, ''))}" target="_blank" rel="noopener">וואטסאפ</a></div>` : ''}${d.email ? `<div><a href="mailto:${esc(d.email)}">${esc(d.email)}</a></div>` : ''}${d.notes ? `<div class="muted" style="margin-top:4px">${nl(d.notes)}</div>` : ''}</div>`; }).join('')}</div>`).join('')}`;
 }
 
+async function requestShareReview(id){
+  if(!isAdmin())return;
+  if(!confirm('לבקש בדיקת תוכן והרשאות למסמך? הוא יישאר פרטי עד אישור פרטני לאחר הבדיקה.'))return;
+  try{await api('/api/admin/share-requests',{method:'POST',body:{item_id:id}});toast('נרשמה בקשת בדיקה – המסמך נשאר פרטי');}
+  catch(e){toast('הבקשה לא נקלטה. נסו שוב.');}
+}
+function vAudit(){
+  if(!isAdmin())return '<div class="empty">למנהל בלבד</div>';
+  return `<h1>פעילות משתמשים</h1><p class="muted">מעקב על כניסות, פעילות עסקית ומשך שימוש פעיל משוער. נתוני עבר ללא מדידה אינם משך אפס.</p><div class="selrow"><label>תקופה <select onchange="S.auditDays=+this.value;route()">${[[1,'24 שעות'],[3,'3 ימים'],[7,'שבוע'],[30,'חודש']].map(([n,t])=>`<option value="${n}" ${S.auditDays===n?'selected':''}>${t}</option>`).join('')}</select></label><label>משתמש <select id="auditUser" onchange="S.auditUser=this.value;route()"><option value="">כולם</option></select></label></div><div id="auditBox" class="card">טוען…</div><div class="card" id="shareReviewBox" style="margin-top:14px">טוען בקשות בדיקה…</div>`;
+}
+vAudit.after=async()=>{
+  try{const all=await api('/api/admin/users');let sel=$('#auditUser');if(!sel)return;sel.innerHTML='<option value="">כולם</option>'+all.map(u=>`<option value="${Number(u.id)}" ${String(u.id)===S.auditUser?'selected':''}>${esc(u.name)}</option>`).join('');
+  const data=await api('/api/admin/activity?days='+S.auditDays+(S.auditUser?'&user_id='+encodeURIComponent(S.auditUser):''));
+  const box=$('#auditBox');if(!box)return;
+  const table=(head,rows)=>`<div class="tbl"><table><thead><tr>${head.map(v=>'<th>'+esc(v)+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v??'לא אומת')+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+  const dur=n=>n>0?Math.floor(n/60)+' דק׳ '+n%60+' שנ׳':'אין מדידה';
+  box.innerHTML='<p class="muted">'+esc(data.coverage)+'</p><h3>סיכום לפי משתמש</h3>'+table(['משתמש','כניסות חדשות','ביקורים מתועדים','משך פעיל','כניסה אחרונה'],data.users.map(u=>[u.name,u.logins,u.visits,dur(u.active_seconds),fmtDT(u.last_seen)||'אין תיעוד']))+'<h3>פעולות מתועדות (עד 250)</h3>'+table(['מי','פעולה','מתי'],data.actions.map(a=>[a.who,a.what,fmtDT(a.at)]))+'<h3>קליטת מסמכים (עד 250)</h3>'+table(['מסמך','מחבר','מעלה מאומת','קליטה','הרשאה'],data.files.map(f=>[f.title,f.author,f.uploader,fmtDT(f.ingested_at),f.visibility==='internal'?'פרטי':'משותף']))+'<h3>כניסות וביקורים (עד 250)</h3>'+table(['משתמש','אירוע','מועד'],data.events.map(e=>[e.who,({login:'כניסה',visit:'ביקור',active:'פעילות',logout:'יציאה'})[e.kind]||e.kind,fmtDT(e.at)]));
+  const requests=await api('/api/admin/share-requests');const rb=$('#shareReviewBox');if(rb)rb.innerHTML='<h3>בקשות בדיקה לפני שיתוף</h3>'+table(['מסמך','נרשמה','סטטוס','הערה'],requests.map(q=>[D(get(q.item_id)||{}).title||('מסמך '+q.item_id),fmtDT(q.requested_at),q.status==='pending_review'?'ממתין לבדיקת תוכן והרשאות':q.status,q.review_note]));
+  }catch(e){const box=$('#auditBox');if(box)box.textContent='לא ניתן לטעון את נתוני הפעילות כרגע. לא מוצגים נתוני דמה.';}
+};
 function vGuide() {
   const g = byKey('set-guide');
   return `<h1>איך עובדים עם המערכת</h1><div class="card prose">${g ? nl(D(g).text) : ''}</div>`;
@@ -806,7 +848,7 @@ function formModal(type, item) {
     return `<label>${l}</label><input name="${k}" value="${esc(v)}">`;
   };
   $('#modalBox').innerHTML = `<h2>${item ? 'עריכה' : F.t}</h2><form id="frm">${F.f.map(field).join('')}
-  ${isAdmin() ? `<label><input type="checkbox" name="_internal" style="width:auto" ${item && item.visibility === 'internal' ? 'checked' : ''}> פנימי – רק אני רואה</label>` : ''}
+  ${isAdmin() ? `<label><input type="checkbox" name="_internal" style="width:auto" ${item && item.visibility === 'internal' ? 'checked' : ''} ${item&&item.type==='document'&&item.visibility==='internal'?'onclick="event.preventDefault();toast(\'יש לבצע בדיקת שיתוף תחילה\')"':''}> פרטי – מנהל בלבד</label>` : ''}
   <div class="flex" style="margin-top:16px"><button class="btn" type="submit">שמירה</button><button class="btn ghost" type="button" onclick="closeModal()">ביטול</button></div></form>`;
   $('#modal').classList.remove('hidden');
   $('#frm').onsubmit = async (e) => {
@@ -837,8 +879,8 @@ async function checkNews() {
   const cnt = (n, one, many) => n === 1 ? one : n + ' ' + many;
   const head = [docs.length ? cnt(docs.length, 'קובץ חדש', 'קבצים חדשים') : '', mails.length ? cnt(mails.length, 'מייל חדש', 'מיילים חדשים') : ''].filter(Boolean).join(' ו');
   const sync = byKey('set-sync'); const last = sync && D(sync).last ? new Date(D(sync).last) : null;
-  const row = (x) => `<a class="nw-row" href="#${x.type === 'email' ? 'mailt' : 'doc'}/${x.id}" onclick="newsSeen()"><span class="nw-ic ${x.type === 'email' ? 'm' : 'd'}">${x.type === 'email' ? '✉' : '📄'}</span><span class="nw-t"><b>${esc(x.title)}</b>${x.internal ? ' <span class="tag gray">רק אצלך</span>' : ''}<small>${x.type === 'email' ? (x.count ? x.count + ' הודעות בשרשור · ' : '') + 'התכתבויות מייל' : esc((x.folder || 'ספריית מסמכים').replace('קבוצת בר הדס משותף › ', ''))}</small></span><span class="nw-d">${fmtD(String(x.date || x.new_at).slice(0, 10))}</span></a>`;
-  $('#modalBox').innerHTML = `<div class="nw" dir="rtl"><div class="nw-h"><span class="nw-bell">🔔</span><div><b>${esc(head)}</b><small>נכנסו למערכת מאז הכניסה הקודמת שלך${last ? ' · עדכון אחרון ' + last.toLocaleDateString('he-IL') + ' ' + last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : ''}</small></div></div>
+  const row = (x) => `<a class="nw-row" href="#${x.type === 'email' ? 'mailt' : 'doc'}/${x.id}" onclick="newsSeen()"><span class="nw-ic ${x.type === 'email' ? 'm' : 'd'}">${x.type === 'email' ? '✉' : '📄'}</span><span class="nw-t"><b>${esc(x.title)}</b>${x.internal ? ' <span class="tag gray">פרטי · מנהל בלבד</span>' : ' <span class="tag green">משותף · למורשים</span>'}<small>${x.type === 'email' ? (x.count ? x.count + ' הודעות בשרשור · ' : '') + 'התכתבויות מייל' : esc((x.folder || 'ספריית מסמכים').replace('קבוצת בר הדס משותף › ', ''))}</small></span><span class="nw-d">${fmtDT(x.new_at)}</span></a>`;
+  $('#modalBox').innerHTML = `<div class="nw" dir="rtl"><div class="nw-h"><span class="nw-bell">🔔</span><div><b>${esc(head)}</b><small>נוספו לרשימת החדשות מאז שסימנת שקראת${last ? ' · סנכרון אחרון שתועד ' + last.toLocaleDateString('he-IL') + ' ' + last.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : ''}</small></div></div>
   ${docs.length ? `<div class="nw-sec">קבצים חדשים (${docs.length})</div>${docs.map(row).join('')}` : ''}
   ${mails.length ? `<div class="nw-sec">מיילים חדשים (${mails.length})</div>${mails.map(row).join('')}` : ''}
   <div class="nw-f"><button class="btn" onclick="newsSeen()">קראתי, תודה</button></div></div>`;
